@@ -18,6 +18,22 @@ data class Point(
     val sent: Int = 0,
 )
 
+/**
+ * 歩行アクティビティー1回分。時刻は秒。
+ * done = 0 は歩行中（または前回アプリが落ちて閉じ損ねたもの）。
+ */
+data class Walk(
+    val id: Long,
+    val startT: Long,
+    val endT: Long,
+    val steps: Int,
+    val distM: Double,
+    val fixes: Int,
+    val done: Boolean,
+) {
+    val durationMs: Long get() = (endT - startT) * 1000
+}
+
 data class Stats(
     val total: Int,
     val sent: Int,
@@ -33,7 +49,7 @@ data class Stats(
  * sent: 0 = 未送信 / 1 = 送信済み / 2 = 送信中（クラッシュ時は起動時に 0 へ戻す）
  */
 class PointDb private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "geologger.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "geologger.db", null, 2) {
 
     companion object {
         @Volatile
@@ -49,6 +65,7 @@ class PointDb private constructor(context: Context) :
             }
 
         private const val COLS = "id, t, lat, lon, acc, alt, spd, sent"
+        private const val WALK_COLS = "id, start_t, end_t, steps, dist_m, fixes, done"
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -74,10 +91,33 @@ class PointDb private constructor(context: Context) :
         db.execSQL("CREATE INDEX idx_points_t ON points(t)")
         db.execSQL("CREATE INDEX idx_points_sent ON points(sent)")
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT)")
+        createWalks(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // まだ移行なし
+        // 1 → 2: 歩行アクティビティーの表を追加（1.2）。points には手を付けない
+        if (oldVersion < 2) createWalks(db)
+    }
+
+    /**
+     * 歩行アクティビティー。サーバーへは送らない、端末の中だけの記録。
+     * points とは独立していて、点を消してもこちらは残る。
+     */
+    private fun createWalks(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS walks (
+              id      INTEGER PRIMARY KEY AUTOINCREMENT,
+              start_t INTEGER NOT NULL,
+              end_t   INTEGER NOT NULL,
+              steps   INTEGER NOT NULL DEFAULT 0,
+              dist_m  REAL    NOT NULL DEFAULT 0,
+              fixes   INTEGER NOT NULL DEFAULT 0,
+              done    INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_walks_start ON walks(start_t)")
     }
 
     // -------------------------------------------------------------- 記録
@@ -188,6 +228,56 @@ class PointDb private constructor(context: Context) :
         writableDatabase.execSQL("VACUUM")
         return n
     }
+
+    // -------------------------------------------------- 歩行アクティビティー
+
+    private fun walkValues(startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int, done: Boolean) =
+        ContentValues().apply {
+            put("start_t", startT); put("end_t", endT); put("steps", steps)
+            put("dist_m", distM); put("fixes", fixes); put("done", if (done) 1 else 0)
+        }
+
+    fun walkInsert(startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int): Long =
+        writableDatabase.insert("walks", null, walkValues(startT, endT, steps, distM, fixes, false))
+
+    fun walkUpdate(id: Long, startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int, done: Boolean) {
+        writableDatabase.update(
+            "walks", walkValues(startT, endT, steps, distM, fixes, done), "id = ?", arrayOf(id.toString())
+        )
+    }
+
+    fun walkDelete(id: Long) {
+        writableDatabase.delete("walks", "id = ?", arrayOf(id.toString()))
+    }
+
+    /**
+     * 前回アプリが落ちて閉じ損ねた歩行を閉じる。最後に保存できたところまでを1回とし、
+     * 短すぎるものは消す。サービスの起動時に、新しい歩行を始める前に呼ぶ。
+     */
+    fun walkCloseOpen(minDurationSec: Long, minSteps: Int) {
+        val db = writableDatabase
+        db.execSQL(
+            "DELETE FROM walks WHERE done = 0 AND (end_t - start_t < $minDurationSec OR steps < $minSteps)"
+        )
+        db.execSQL("UPDATE walks SET done = 1 WHERE done = 0")
+    }
+
+    /** 指定時刻以降に始まった歩行。新しい順 */
+    fun walksSince(sinceSec: Long, limit: Int = 500): List<Walk> =
+        readableDatabase.rawQuery(
+            "SELECT $WALK_COLS FROM walks WHERE start_t >= ? ORDER BY start_t DESC LIMIT $limit",
+            arrayOf(sinceSec.toString())
+        ).use { c ->
+            val out = ArrayList<Walk>(c.count)
+            while (c.moveToNext()) {
+                out += Walk(
+                    id = c.getLong(0), startT = c.getLong(1), endT = c.getLong(2),
+                    steps = c.getInt(3), distM = c.getDouble(4), fixes = c.getInt(5),
+                    done = c.getInt(6) == 1,
+                )
+            }
+            out
+        }
 
     fun getMeta(key: String): String? =
         readableDatabase.rawQuery("SELECT value FROM meta WHERE key = ?", arrayOf(key)).use { c ->

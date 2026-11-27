@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- 記録中の常駐通知を出すため（Android 13 以降） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 歩数センサーで歩行を検知するため（Android 10 以降は「身体活動」の権限） -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <!-- 端末を再起動したあとに記録を自動で再開するため -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android 9 以下で「ダウンロード」へ直接保存するときだけ必要。
@@ -24,6 +26,13 @@
 
     <uses-feature
         android:name="android.hardware.location.gps"
+        android:required="false" />
+    <!-- 歩数センサーが無い端末でも入れられるように（歩行検知だけ使えない） -->
+    <uses-feature
+        android:name="android.hardware.sensor.stepdetector"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.sensor.stepcounter"
         android:required="false" />
 
     <application

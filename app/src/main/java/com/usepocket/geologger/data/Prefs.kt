@@ -15,6 +15,7 @@ data class Settings(
     val minMoveM: Int = 30,          // これ未満の移動は記録も送信もしない
     val intervalSec: Int = 60,       // 測位の最短間隔
     val highAccuracy: Boolean = false,
+    val walkDetect: Boolean = true,  // 歩数センサーで歩行を検知し、歩行中は測位を速める
 ) {
     val canUpload: Boolean
         get() = serverUrl.isNotEmpty() && userId.isNotEmpty() && password.isNotEmpty()
@@ -52,6 +53,7 @@ object Prefs {
             minMoveM = p.getInt("minMoveM", 30).coerceIn(0, 500),
             intervalSec = p.getInt("intervalSec", 60).coerceIn(10, 3600),
             highAccuracy = p.getBoolean("highAccuracy", false),
+            walkDetect = p.getBoolean("walkDetect", true),
         )
         cache = s
         return s
@@ -77,6 +79,7 @@ object Prefs {
             putInt("minMoveM", clean.minMoveM)
             putInt("intervalSec", clean.intervalSec)
             putBoolean("highAccuracy", clean.highAccuracy)
+            putBoolean("walkDetect", clean.walkDetect)
             apply()
         }
         cache = clean
@@ -87,6 +90,16 @@ object Prefs {
     fun setTracking(context: Context, on: Boolean) {
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit().putBoolean("tracking", on).apply()
+    }
+
+    /** 一度だけ自動で尋ねる、といった「済んだかどうか」の印 */
+    fun flag(context: Context, key: String): Boolean =
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .getBoolean("flag.$key", false)
+
+    fun setFlag(context: Context, key: String) {
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putBoolean("flag.$key", true).apply()
     }
 
     fun isTracking(context: Context): Boolean =

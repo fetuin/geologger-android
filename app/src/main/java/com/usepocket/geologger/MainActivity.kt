@@ -52,6 +52,7 @@ import com.usepocket.geologger.data.PointDb
 import com.usepocket.geologger.data.Prefs
 import com.usepocket.geologger.data.Settings
 import com.usepocket.geologger.data.Stats
+import com.usepocket.geologger.data.Walk
 import com.usepocket.geologger.export.ExportRange
 import com.usepocket.geologger.export.Exporter
 import com.usepocket.geologger.export.Formats
@@ -66,12 +67,17 @@ import com.usepocket.geologger.ui.Hue
 import com.usepocket.geologger.ui.LogScreen
 import com.usepocket.geologger.ui.MapScreen
 import com.usepocket.geologger.ui.SettingsScreen
+import com.usepocket.geologger.ui.WalksScreen
+import com.usepocket.geologger.walk.StepSource
+import com.usepocket.geologger.walk.WalkDays
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val LIST_LIMIT = 300
 private const val MAX_DRAW = 1200
+/** 歩行一覧に出す日数 */
+private const val WALK_DAYS = 30
 
 class MainActivity : ComponentActivity() {
 
@@ -81,6 +87,26 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             onPointRecorded?.invoke()
         }
+    }
+
+    /** 画面に出すバージョン（debug ビルドは 1.2-debug のように出る） */
+    private val versionLabel: String by lazy {
+        runCatching {
+            @Suppress("DEPRECATION")
+            val info = packageManager.getPackageInfo(packageName, 0)
+            @Suppress("DEPRECATION")
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+            "${info.versionName} ($code)"
+        }.getOrDefault("?")
+    }
+
+    /** 歩数センサー用の「身体活動」の権限。許可されたらサービスに組み込み直させる */
+    private val requestActivity = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) LocationService.reconfigure(this)
+        else toast("Without “Physical activity” access, walks are not detected. Location recording is unaffected.")
+        onPointRecorded?.invoke()
     }
 
     // 前景位置の許可 → 続けて背景位置を求める、という二段構え。
@@ -115,7 +141,10 @@ class MainActivity : ComponentActivity() {
 
     private val requestNotifications = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* 拒否されても記録自体は続く。通知が出ないだけ */ }
+    ) {
+        // 拒否されても記録自体は続く。通知が出ないだけ。続けて歩数の権限を尋ねる
+        askActivityOnce()
+    }
 
     private var pendingBackgroundPrompt by mutableStateOf(false)
     private var startAfterPermission: (() -> Unit)? = null
@@ -128,6 +157,9 @@ class MainActivity : ComponentActivity() {
             != PackageManager.PERMISSION_GRANTED
         ) {
             requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            // 通知の許可と重ねて出すと片方が消えるので、どちらか一方だけ尋ねる
+            askActivityOnce()
         }
 
         // 設定では記録中なのにサービスが居なければ立て直す。
@@ -155,7 +187,9 @@ class MainActivity : ComponentActivity() {
         ContextCompat.registerReceiver(
             this,
             pointReceiver,
-            IntentFilter(LocationService.BROADCAST_POINT),
+            IntentFilter(LocationService.BROADCAST_POINT).apply {
+                addAction(LocationService.BROADCAST_WALK)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
     }
@@ -182,6 +216,10 @@ class MainActivity : ComponentActivity() {
         var serviceAlive by remember { mutableStateOf(LocationService.isRunning) }
         var busy by remember { mutableStateOf<String?>(null) }
 
+        // 歩行
+        var walks by remember { mutableStateOf(emptyList<Walk>()) }
+        var walkStatus by remember { mutableStateOf(LocationService.walkStatus) }
+
         // 地図
         var mapRange by remember { mutableStateOf("today") }
         var mapPoints by remember { mutableStateOf(emptyList<Point>()) }
@@ -205,8 +243,12 @@ class MainActivity : ComponentActivity() {
             val us = Uploader.status(this@MainActivity)
             val pts = db.recent(LIST_LIMIT)
             val cnt = ExportRange.entries.associateWith { Exporter.count(this@MainActivity, it) }
+            val now = System.currentTimeMillis() / 1000
+            val ws = db.walksSince(WalkDays.dayStart(now) - (WALK_DAYS - 1) * 86400L)
             withContext(Dispatchers.Main) {
                 stats = st; status = us; points = pts; counts = cnt
+                walks = ws
+                walkStatus = if (LocationService.isRunning) LocationService.walkStatus else "off"
                 settings = Prefs.load(this@MainActivity)
                 tracking = Prefs.isTracking(this@MainActivity)
                 serviceAlive = LocationService.isRunning
@@ -296,7 +338,8 @@ class MainActivity : ComponentActivity() {
                     HorizontalDivider(color = Color(0xFF22262B))
                     Row(Modifier.fillMaxWidth().background(Color(0xFF121417))) {
                         listOf(
-                            "log" to "Log", "map" to "Map", "export" to "Export", "settings" to "Settings"
+                            "log" to "Log", "walks" to "Walks", "map" to "Map",
+                            "export" to "Export", "settings" to "Settings"
                         ).forEach { (key, label) ->
                             val on = tab == key
                             Column(
@@ -323,11 +366,20 @@ class MainActivity : ComponentActivity() {
             }
         ) { inner ->
             Column(Modifier.fillMaxSize().padding(inner)) {
-                Text(
-                    "GeoLogger",
-                    color = Hue.text, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 4.dp)
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Text(
+                        "GeoLogger",
+                        color = Hue.text, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "v$versionLabel",
+                        color = Hue.faint, fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 8.dp, bottom = 3.dp)
+                    )
+                }
                 when (tab) {
                     "log" -> LogScreen(
                         stats = stats, status = status, points = points,
@@ -370,6 +422,19 @@ class MainActivity : ComponentActivity() {
                                     else -> toast("Uploaded ${r.sentCount} point(s).")
                                 }
                             }
+                        }
+                    )
+
+                    "walks" -> WalksScreen(
+                        walks = walks,
+                        walkStatus = walkStatus,
+                        tracking = tracking && serviceAlive,
+                        walkDetect = settings.walkDetect,
+                        days = WALK_DAYS,
+                        onAllow = { askActivity() },
+                        onStartRecording = {
+                            askPermissionsThenStart()
+                            reload++
                         }
                     )
 
@@ -440,8 +505,11 @@ class MainActivity : ComponentActivity() {
 
                     "settings" -> SettingsScreen(
                         s = settings,
+                        version = versionLabel,
                         onChange = { next, restart, retry ->
                             settings = next
+                            // 歩行検知を入れたときに権限がまだなら、その場で尋ねる
+                            if (next.walkDetect && !settings.walkDetect) askActivity()
                             lifecycleScope.launch(Dispatchers.IO) {
                                 Prefs.save(this@MainActivity, next)
                                 if (restart) LocationService.reconfigure(this@MainActivity)
@@ -516,6 +584,23 @@ class MainActivity : ComponentActivity() {
             return
         }
         beginTracking()
+    }
+
+    /** 「身体活動」の権限を求める。Android 9 以下は権限なしで歩数センサーが読める */
+    private fun askActivity() {
+        if (StepSource.hasPermission(this)) {
+            LocationService.reconfigure(this)
+            return
+        }
+        Prefs.setFlag(this, "askedActivity")
+        requestActivity.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+    }
+
+    /** 1.2 へ更新した人に一度だけ自動で尋ねる。断られたら以後は Walks タブのボタンから */
+    private fun askActivityOnce() {
+        if (!Prefs.load(this).walkDetect || StepSource.hasPermission(this)) return
+        if (Prefs.flag(this, "askedActivity")) return
+        askActivity()
     }
 
     private fun beginTracking() {

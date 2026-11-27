@@ -16,6 +16,7 @@ Pebble ウォッチフェイス「GPS Trail」の送信部分を Android 単体�
 | 送信 | 自分のサーバーへ POST。圏外ぶんは溜めて後で送る |
 | 書き出し | CSV / GPX / GeoJSON、共有またはダウンロードへ保存 |
 | 地図 | 記録した座標だけで軌跡を描画（タイルを読まないのでオフライン可） |
+| 歩行 | 歩数センサーで歩行を検知し、1回ごとの距離・時間・速度・歩数を端末に残す（送信はしない） |
 
 ## ビルド
 
@@ -25,7 +26,7 @@ Gradle はラッパーが用意します。
 ```bash
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
-./gradlew testDebugUnitTest     # 単体テスト 18 件
+./gradlew testDebugUnitTest     # 単体テスト 35 件
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/
 ./gradlew assembleRelease       # 署名設定があれば署名済みで出る
 ./gradlew lintRelease           # app/build/reports/lint-results-release.html
@@ -143,6 +144,33 @@ Google Play 開発者サービスは使わず、プラットフォームの `Loc
 理由を記録して Log タブに出します。設定上は記録中なのにサービスが動いていない
 場合も、Log タブの先頭が赤くなって分かるようにしてあります。
 
+## 歩行アクティビティー（1.2〜）
+
+端末の歩数センサー（`TYPE_STEP_DETECTOR`、無ければ `TYPE_STEP_COUNTER`）を読みます。
+Activity Recognition API（Play 開発者サービス）は使いません。Android 10 以降は
+「身体活動」（`ACTIVITY_RECOGNITION`）の権限が要り、無くても位置の記録は普段どおり動きます。
+
+```
+止まっている ─(20秒以内に20歩)→ 歩行中 ─(60秒歩かない)→ 一時停止
+一時停止 ─(また20秒以内に20歩)→ 歩行中（同じ1回の続き）
+一時停止 ─(最後の1歩から3分)→ 終了。2分未満または150歩未満なら残さない
+```
+
+- **歩行中だけ測位を 5 秒ごと・高精度に**し、一時停止や終了で元の間隔に戻します
+- **保存とサーバー送信は今まで通り**です。歩行中の速い測位は、前回保存処理へ回してから
+  設定間隔が経ったものだけを従来の移動判定へ回します（`SaveThrottle`）。歩行の記録自体も送りません
+- 距離は歩行中の測位から計算します。基準点から 10m 以上離れたぶんだけ足す方式なので、
+  止まっているときの GPS のぶれは距離になりません。精度 ±35m より悪い測位と、
+  時速約 25km より速い区間（乗り物）は足しません。一時停止をはさむと基準点を捨てるので、
+  歩いて駅へ行き電車に乗った、という場合も電車の移動は入りません
+- GPS がほとんど取れなかった歩行（屋内・地下）は、歩数 × 0.7m の見積もりを「~」付きで出します
+- 判定の数値は `walk/Walk.kt` の `WalkRules` にまとめてあります
+- 歩行中の途中経過は 15 秒ごとに DB へ書くので、途中でアプリが落ちてもそこまでは残ります
+  （次にサービスが起きたときに1回分として閉じます）
+- 歩数の検知は記録中（前景サービスが動いているあいだ）だけ行います
+
+DB は版 2 で `walks` 表を足しました（`points` には手を付けていません）。
+
 ## ファイル構成
 
 ```
@@ -155,10 +183,12 @@ app/src/main/java/com/usepocket/geologger/
   data/Prefs.kt              設定（SharedPreferences）
   service/LocationService.kt 前景サービスと測位の取り込み
   service/BootReceiver.kt    再起動・アプリ更新のあとに記録を再開する
+  walk/Walk.kt               歩行の判定・距離・書式            ← 単体テスト対象
+  walk/StepSource.kt         歩数センサーの読み取り
   export/Formats.kt          CSV / GPX / GeoJSON の整形    ← 単体テスト対象
   export/Exporter.kt         書き出し・共有・ダウンロード保存
-  ui/                        Compose の画面（Log / Map / Export / Settings）
-app/src/test/                単体テスト 18 件
+  ui/                        Compose の画面（Log / Walks / Map / Export / Settings）
+app/src/test/                単体テスト 35 件
 docs/                        配布ページ一式（そのままサーバーへ上げる）
 tools/make_icons.py          アイコン生成
 ```

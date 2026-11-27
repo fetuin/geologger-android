@@ -22,8 +22,8 @@ android {
         // Android 8.0 以上。子ども用の Android 11 端末も Pixel も入る
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -79,7 +79,9 @@ fun LogScreen(
                     else if (tracking)
                         "A fix is taken at most every ${settings.intervalSec} s, and stored only " +
                             "when you have moved ${settings.minMoveM} m or more. Recording resumes " +
-                            "by itself after the phone restarts."
+                            "by itself after the phone restarts." +
+                            if (settings.walkDetect) " While you walk, fixes speed up to measure the " +
+                                "walk (see Walks); what is stored and uploaded stays the same." else ""
                     else
                         "Start recording to log your location in the background."
                 )
@@ -376,6 +378,7 @@ fun ExportScreen(
 @Composable
 fun SettingsScreen(
     s: Settings,
+    version: String,
     onChange: (Settings, Boolean, Boolean) -> Unit,   // 設定 / サービス再起動 / 再送を促す
     onOpenSite: () -> Unit,
     onOpenAppSettings: () -> Unit,
@@ -478,6 +481,15 @@ fun SettingsScreen(
                 "Uses GPS only, ignoring the coarser network provider. Better fixes, shorter battery life.",
                 s.highAccuracy
             ) { onChange(s.copy(highAccuracy = it), true, false) }
+
+            SwitchRow(
+                "Detect walks",
+                "Reads the phone's step sensor. While you walk, a fix is taken every " +
+                    "${com.usepocket.geologger.walk.WalkRules.FAST_INTERVAL_MS / 1000} s to measure " +
+                    "the walk, then the normal interval comes back when you stop. Stored and uploaded " +
+                    "points are unchanged.",
+                s.walkDetect
+            ) { onChange(s.copy(walkDetect = it), true, false) }
         }
 
         Card {
@@ -511,6 +523,12 @@ fun SettingsScreen(
                 "Some manufacturers (Xiaomi, Huawei and others) stop foreground services " +
                     "aggressively. If recording keeps dying, exclude this app from battery optimisation."
             )
+        }
+
+        Card {
+            SectionTitle("About")
+            Body("GeoLogger $version")
+            Note("Made by usePocket (usepocket.com)")
         }
     }
 }
