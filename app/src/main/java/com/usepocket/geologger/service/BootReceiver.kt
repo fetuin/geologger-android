@@ -1,5 +1,6 @@
 package com.usepocket.geologger.service
 
+import com.usepocket.geologger.i18n.tr
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -32,6 +33,7 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        com.usepocket.geologger.i18n.I18n.mode = com.usepocket.geologger.data.Prefs.load(context).lang
         val action = intent.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_MY_PACKAGE_REPLACED &&
@@ -54,7 +56,10 @@ class BootReceiver : BroadcastReceiver() {
             Log.w(TAG, "$action: 位置情報の権限が無いので再開しない")
             PointDb.get(context).setMeta(
                 "lastTrackError",
-                "再起動後に自動再開できませんでした（位置情報の権限がありません）"
+                tr(
+                    "Could not resume after the restart (no location permission)",
+                    "再起動後に自動再開できませんでした（位置情報の権限がありません）"
+                )
             )
             return
         }
@@ -67,7 +72,10 @@ class BootReceiver : BroadcastReceiver() {
             Log.w(TAG, "$action: 背景位置が許可されていないので再開しない")
             PointDb.get(context).setMeta(
                 "lastTrackError",
-                "再起動後に自動再開できませんでした（位置情報を「常に許可」にしてください）"
+                tr(
+                    "Could not resume after the restart (set location to “Allow all the time”)",
+                    "再起動後に自動再開できませんでした（位置情報を「常に許可」にしてください）"
+                )
             )
             return
         }

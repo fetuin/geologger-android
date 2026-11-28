@@ -11,6 +11,9 @@ import java.util.Locale
  *   一時停止 ─(また20秒以内に20歩)→ 歩行中（同じアクティビティーの続き）
  *   一時停止 ─(最後の1歩から3分)→ 終了
  * 信号待ちくらいの立ち止まりでは1回の歩行が分かれない。
+ *
+ * 画面の「Start walk」で手動で始めた歩行（1.3〜）は、自動では一時停止も終了もせず、
+ * 「End walk」を押すまで続く。そのあいだは測位も速いまま。
  */
 object WalkRules {
     /** 歩き始めとみなす歩数と、その歩数を数える時間幅。家の中で数歩動いた程度では始まらない */
@@ -29,6 +32,14 @@ object WalkRules {
 
     /** 歩行中の測位間隔 */
     const val FAST_INTERVAL_MS = 5_000L
+
+    /** 歩行中に途中経過（推移グラフ用のサンプル）を残す間隔 */
+    const val SAMPLE_EVERY_MS = 10_000L
+
+    /** 歩幅を出すのに要る歩数（これ未満の区間は歩幅を出さない） */
+    const val STRIDE_MIN_STEPS = 20
+    /** これより大きい歩幅は GPS の飛びとみなして捨てる */
+    const val STRIDE_MAX_M = 2.5
 
     /** 距離の計算に使う測位の条件 */
     const val MAX_ACCURACY_M = 35.0
@@ -52,13 +63,22 @@ sealed interface WalkEvent {
     /** しばらく歩いていない。アクティビティーはまだ閉じていない */
     data object Paused : WalkEvent
 
-    /** アクティビティーが終わった。endMs は最後の1歩の時刻 */
-    data class Ended(val startMs: Long, val endMs: Long, val steps: Int) : WalkEvent {
+    /**
+     * アクティビティーが終わった。endMs は最後の1歩の時刻
+     * （手動の歩行と、手動で終えた歩行は「終えた時刻」）
+     */
+    data class Ended(
+        val startMs: Long,
+        val endMs: Long,
+        val steps: Int,
+        val manual: Boolean = false,
+    ) : WalkEvent {
         val durationMs: Long get() = endMs - startMs
 
-        /** 記録に残すほどの歩行だったか */
+        /** 記録に残すほどの歩行だったか。手で始めた・終えたものは必ず残す */
         val worthKeeping: Boolean
-            get() = durationMs >= WalkRules.KEEP_MIN_DURATION_MS && steps >= WalkRules.KEEP_MIN_STEPS
+            get() = manual ||
+                (durationMs >= WalkRules.KEEP_MIN_DURATION_MS && steps >= WalkRules.KEEP_MIN_STEPS)
     }
 }
 
@@ -83,6 +103,13 @@ class WalkDetector {
     var steps: Int = 0
         private set
 
+    /** 手動で始めた（または手動に切り替えた）歩行。自動では止まらない */
+    var manual: Boolean = false
+        private set
+
+    /** false なら歩数が来ても自動では始めない（設定の「Detect walks」オフ） */
+    var autoStart: Boolean = true
+
     // 止まっている（または一時停止中）ときに、歩き出しを見張る窓
     private val window = ArrayDeque<Pair<Long, Int>>()
     private var windowSteps = 0
@@ -103,6 +130,7 @@ class WalkDetector {
                 if (tMs > lastStepMs) lastStepMs = tMs
             }
             WalkState.IDLE, WalkState.PAUSED -> {
+                if (state == WalkState.IDLE && !autoStart) return out
                 window.addLast(tMs to n)
                 windowSteps += n
                 while (window.isNotEmpty() && tMs - window.first().first > WalkRules.START_WINDOW_MS) {
@@ -128,6 +156,7 @@ class WalkDetector {
 
     /** 歩数が来なくても時間で状態を進める。タイマーや測位のたびに呼ぶ */
     fun tick(nowMs: Long): List<WalkEvent> {
+        if (manual) return emptyList()
         val out = ArrayList<WalkEvent>(2)
         if (state == WalkState.WALKING && nowMs - lastStepMs >= WalkRules.PAUSE_AFTER_MS) {
             state = WalkState.PAUSED
@@ -135,19 +164,54 @@ class WalkDetector {
             out += WalkEvent.Paused
         }
         if (state == WalkState.PAUSED && nowMs - lastStepMs >= WalkRules.END_AFTER_MS) {
-            out += close()
+            out += close(lastStepMs)
         }
         return out
     }
 
-    /** 記録の停止などで、途中のアクティビティーをその場で閉じる */
-    fun finish(): WalkEvent.Ended? = if (state == WalkState.IDLE) null else close()
+    /**
+     * 手動で歩行を始める。止まっていれば今から新しく始め、自動の歩行の途中なら
+     * それを手動に切り替えて（終えるまで止まらないように）続ける。
+     */
+    fun manualStart(nowMs: Long): List<WalkEvent> {
+        val out = ArrayList<WalkEvent>(1)
+        when (state) {
+            WalkState.IDLE -> {
+                startMs = nowMs; lastStepMs = nowMs; steps = 0
+                state = WalkState.WALKING
+                out += WalkEvent.Started(nowMs)
+            }
+            WalkState.PAUSED -> {
+                state = WalkState.WALKING
+                out += WalkEvent.Resumed
+            }
+            WalkState.WALKING -> Unit
+        }
+        manual = true
+        clearWindow()
+        return out
+    }
 
-    private fun close(): WalkEvent.Ended {
-        val e = WalkEvent.Ended(startMs, lastStepMs, steps)
-        closedAtMs = lastStepMs
+    /** 手動で歩行を終える。終わりの時刻は押した時刻 */
+    fun manualStop(nowMs: Long): WalkEvent.Ended? {
+        if (state == WalkState.IDLE) return null
+        manual = true
+        return close(maxOf(nowMs, lastStepMs))
+    }
+
+    /** 今の歩行の終わりとして扱う時刻（途中経過の保存用） */
+    fun currentEndMs(nowMs: Long): Long = if (manual) maxOf(nowMs, lastStepMs) else lastStepMs
+
+    /** 記録の停止などで、途中のアクティビティーをその場で閉じる */
+    fun finish(nowMs: Long = System.currentTimeMillis()): WalkEvent.Ended? =
+        if (state == WalkState.IDLE) null else close(currentEndMs(nowMs))
+
+    private fun close(endMs: Long): WalkEvent.Ended {
+        val e = WalkEvent.Ended(startMs, endMs, steps, manual)
+        closedAtMs = maxOf(lastStepMs, endMs)
         state = WalkState.IDLE
         startMs = 0; lastStepMs = 0; steps = 0
+        manual = false
         clearWindow()
         return e
     }
@@ -214,15 +278,23 @@ object SaveThrottle {
 }
 
 object WalkFormat {
-    /** 「45 s」「19 min 05 s」「1 h 05 min」 */
+    /** 「45 s」「19 min 05 s」「1 h 05 min」（日本語では「45秒」「19分05秒」「1時間05分」） */
     fun duration(ms: Long): String {
         val s = (ms / 1000).coerceAtLeast(0)
+        val ja = com.usepocket.geologger.i18n.I18n.ja
         return when {
-            s < 60 -> "$s s"
-            s < 3600 -> String.format(Locale.US, "%d min %02d s", s / 60, s % 60)
-            else -> String.format(Locale.US, "%d h %02d min", s / 3600, (s % 3600) / 60)
+            s < 60 -> if (ja) "${s}秒" else "$s s"
+            s < 3600 -> String.format(Locale.US, if (ja) "%d分%02d秒" else "%d min %02d s", s / 60, s % 60)
+            else -> String.format(Locale.US, if (ja) "%d時間%02d分" else "%d h %02d min", s / 3600, (s % 3600) / 60)
         }
     }
+
+    /** 歩幅「0.72 m」 */
+    fun stride(m: Double?): String = m?.let { String.format(Locale.US, "%.2f m", it) } ?: "--"
+
+    /** 1分あたりの歩数「112 /min」 */
+    fun cadence(spm: Double?): String =
+        spm?.let { String.format(Locale.US, "%.0f", it) + com.usepocket.geologger.i18n.tr(" /min", " 歩/分") } ?: "--"
 
     /** 平均速度（km/h）。時間が無ければ null */
     fun speedKmh(meters: Double, ms: Long): Double? =

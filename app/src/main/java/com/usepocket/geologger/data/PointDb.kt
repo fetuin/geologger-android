@@ -30,6 +30,8 @@ data class Walk(
     val distM: Double,
     val fixes: Int,
     val done: Boolean,
+    /** 画面のボタンで始めた・終えた歩行 */
+    val manual: Boolean = false,
 ) {
     val durationMs: Long get() = (endT - startT) * 1000
 }
@@ -49,7 +51,7 @@ data class Stats(
  * sent: 0 = 未送信 / 1 = 送信済み / 2 = 送信中（クラッシュ時は起動時に 0 へ戻す）
  */
 class PointDb private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "geologger.db", null, 2) {
+    SQLiteOpenHelper(context.applicationContext, "geologger.db", null, 3) {
 
     companion object {
         @Volatile
@@ -65,7 +67,7 @@ class PointDb private constructor(context: Context) :
             }
 
         private const val COLS = "id, t, lat, lon, acc, alt, spd, sent"
-        private const val WALK_COLS = "id, start_t, end_t, steps, dist_m, fixes, done"
+        private const val WALK_COLS = "id, start_t, end_t, steps, dist_m, fixes, done, manual"
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -96,7 +98,13 @@ class PointDb private constructor(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // 1 → 2: 歩行アクティビティーの表を追加（1.2）。points には手を付けない
-        if (oldVersion < 2) createWalks(db)
+        // 2 → 3: 手動フラグと、推移グラフ用のサンプル表を追加（1.3）
+        if (oldVersion < 2) {
+            createWalks(db)
+        } else if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE walks ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
+            createSamples(db)
+        }
     }
 
     /**
@@ -113,11 +121,28 @@ class PointDb private constructor(context: Context) :
               steps   INTEGER NOT NULL DEFAULT 0,
               dist_m  REAL    NOT NULL DEFAULT 0,
               fixes   INTEGER NOT NULL DEFAULT 0,
-              done    INTEGER NOT NULL DEFAULT 0
+              done    INTEGER NOT NULL DEFAULT 0,
+              manual  INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_walks_start ON walks(start_t)")
+        createSamples(db)
+    }
+
+    /** 歩行中の途中経過（距離・歩数の累計）。速度・歩幅の推移グラフに使う */
+    private fun createSamples(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS walk_samples (
+              walk_id INTEGER NOT NULL,
+              t       INTEGER NOT NULL,
+              dist_m  REAL    NOT NULL,
+              steps   INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_walk_samples ON walk_samples(walk_id, t)")
     }
 
     // -------------------------------------------------------------- 記録
@@ -231,24 +256,63 @@ class PointDb private constructor(context: Context) :
 
     // -------------------------------------------------- 歩行アクティビティー
 
-    private fun walkValues(startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int, done: Boolean) =
-        ContentValues().apply {
-            put("start_t", startT); put("end_t", endT); put("steps", steps)
-            put("dist_m", distM); put("fixes", fixes); put("done", if (done) 1 else 0)
-        }
+    private fun walkValues(
+        startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int, done: Boolean, manual: Boolean,
+    ) = ContentValues().apply {
+        put("start_t", startT); put("end_t", endT); put("steps", steps)
+        put("dist_m", distM); put("fixes", fixes); put("done", if (done) 1 else 0)
+        put("manual", if (manual) 1 else 0)
+    }
 
-    fun walkInsert(startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int): Long =
-        writableDatabase.insert("walks", null, walkValues(startT, endT, steps, distM, fixes, false))
+    fun walkInsert(startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int, manual: Boolean): Long =
+        writableDatabase.insert("walks", null, walkValues(startT, endT, steps, distM, fixes, false, manual))
 
-    fun walkUpdate(id: Long, startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int, done: Boolean) {
+    fun walkUpdate(
+        id: Long, startT: Long, endT: Long, steps: Int, distM: Double, fixes: Int, done: Boolean, manual: Boolean,
+    ) {
         writableDatabase.update(
-            "walks", walkValues(startT, endT, steps, distM, fixes, done), "id = ?", arrayOf(id.toString())
+            "walks", walkValues(startT, endT, steps, distM, fixes, done, manual), "id = ?", arrayOf(id.toString())
         )
     }
 
+    /** 歩行1回を、その途中経過ごと消す */
     fun walkDelete(id: Long) {
-        writableDatabase.delete("walks", "id = ?", arrayOf(id.toString()))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("walk_samples", "walk_id = ?", arrayOf(id.toString()))
+            db.delete("walks", "id = ?", arrayOf(id.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
+
+    fun walkSample(walkId: Long, t: Long, distM: Double, steps: Int) {
+        writableDatabase.insert("walk_samples", null, ContentValues().apply {
+            put("walk_id", walkId); put("t", t); put("dist_m", distM); put("steps", steps)
+        })
+    }
+
+    fun walkSamples(walkId: Long): List<com.usepocket.geologger.walk.WalkSample> =
+        readableDatabase.rawQuery(
+            "SELECT t, dist_m, steps FROM walk_samples WHERE walk_id = ? ORDER BY t",
+            arrayOf(walkId.toString())
+        ).use { c ->
+            val out = ArrayList<com.usepocket.geologger.walk.WalkSample>(c.count)
+            while (c.moveToNext()) out += com.usepocket.geologger.walk.WalkSample(c.getLong(0), c.getDouble(1), c.getInt(2))
+            out
+        }
+
+    fun walkGet(id: Long): Walk? =
+        readableDatabase.rawQuery("SELECT $WALK_COLS FROM walks WHERE id = ?", arrayOf(id.toString()))
+            .use { c -> if (c.moveToFirst()) readWalk(c) else null }
+
+    private fun readWalk(c: android.database.Cursor) = Walk(
+        id = c.getLong(0), startT = c.getLong(1), endT = c.getLong(2),
+        steps = c.getInt(3), distM = c.getDouble(4), fixes = c.getInt(5),
+        done = c.getInt(6) == 1, manual = c.getInt(7) == 1,
+    )
 
     /**
      * 前回アプリが落ちて閉じ損ねた歩行を閉じる。最後に保存できたところまでを1回とし、
@@ -257,9 +321,11 @@ class PointDb private constructor(context: Context) :
     fun walkCloseOpen(minDurationSec: Long, minSteps: Int) {
         val db = writableDatabase
         db.execSQL(
-            "DELETE FROM walks WHERE done = 0 AND (end_t - start_t < $minDurationSec OR steps < $minSteps)"
+            "DELETE FROM walks WHERE done = 0 AND manual = 0 AND " +
+                "(end_t - start_t < $minDurationSec OR steps < $minSteps)"
         )
         db.execSQL("UPDATE walks SET done = 1 WHERE done = 0")
+        db.execSQL("DELETE FROM walk_samples WHERE walk_id NOT IN (SELECT id FROM walks)")
     }
 
     /** 指定時刻以降に始まった歩行。新しい順 */
@@ -269,13 +335,7 @@ class PointDb private constructor(context: Context) :
             arrayOf(sinceSec.toString())
         ).use { c ->
             val out = ArrayList<Walk>(c.count)
-            while (c.moveToNext()) {
-                out += Walk(
-                    id = c.getLong(0), startT = c.getLong(1), endT = c.getLong(2),
-                    steps = c.getInt(3), distM = c.getDouble(4), fixes = c.getInt(5),
-                    done = c.getInt(6) == 1,
-                )
-            }
+            while (c.moveToNext()) out += readWalk(c)
             out
         }
 

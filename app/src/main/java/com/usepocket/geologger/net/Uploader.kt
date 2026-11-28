@@ -1,5 +1,6 @@
 package com.usepocket.geologger.net
 
+import com.usepocket.geologger.i18n.tr
 import android.content.Context
 import android.util.Log
 import com.usepocket.geologger.data.PointDb
@@ -52,7 +53,7 @@ object Uploader {
         val db = PointDb.get(context)
 
         if (!settings.canUpload) {
-            db.setMeta("lastError", "Server ID / password not set")
+            db.setMeta("lastError", tr("Server ID / password not set", "サーバーの ID・パスワードが未設定です"))
             return UploadResult(skipped = "no credentials")
         }
         if (manual) blocked = false
@@ -90,7 +91,7 @@ object Uploader {
                     post(settings.serverUrl, body)
                 } catch (e: Exception) {
                     db.releaseClaim(rows.map { it.id })
-                    error = "Network error: ${(e.message ?: e.toString()).take(60)}"
+                    error = tr("Network error: ", "通信エラー: ") + (e.message ?: e.toString()).take(60)
                     break
                 }
 

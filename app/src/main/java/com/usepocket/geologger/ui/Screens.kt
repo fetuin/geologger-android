@@ -33,6 +33,7 @@ import com.usepocket.geologger.geo.Geo
 import com.usepocket.geologger.geo.LatLon
 import com.usepocket.geologger.net.Protocol
 import com.usepocket.geologger.net.UploadStatus
+import com.usepocket.geologger.i18n.tr
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -68,33 +69,43 @@ fun LogScreen(
                 edge = if (stalled) Hue.badEdge else if (tracking) Hue.goodEdge else Hue.cardEdge
             ) {
                 Text(
-                    if (stalled) "Recording stopped" else if (tracking) "Recording" else "Not recording",
+                    if (stalled) tr("Recording stopped", "記録が止まっています") else if (tracking) tr("Recording", "記録中") else tr("Not recording", "記録していません"),
                     color = Hue.text, fontSize = 17.sp, fontWeight = FontWeight.Bold
                 )
                 Note(
                     if (stalled)
-                        "The recorder is switched on but is not running. Android most likely stopped " +
-                            "it. Tap Stop and then Start recording again, and exclude the app from " +
-                            "battery optimisation in Settings."
+                        tr(
+                            "The recorder is switched on but is not running. Android most likely stopped " +
+                                "it. Tap Stop and then Start recording again, and exclude the app from " +
+                                "battery optimisation in Settings.",
+                            "記録はオンなのに動いていません。Android に止められた可能性が高いです。" +
+                                "「停止」を押してからもう一度「記録を開始」し、設定から電池の最適化の対象外にしてください。"
+                        )
                     else if (tracking)
-                        "A fix is taken at most every ${settings.intervalSec} s, and stored only " +
-                            "when you have moved ${settings.minMoveM} m or more. Recording resumes " +
-                            "by itself after the phone restarts." +
-                            if (settings.walkDetect) " While you walk, fixes speed up to measure the " +
-                                "walk (see Walks); what is stored and uploaded stays the same." else ""
+                        tr(
+                            "A fix is taken at most every ${settings.intervalSec} s, and stored only " +
+                                "when you have moved ${settings.minMoveM} m or more. Recording resumes " +
+                                "by itself after the phone restarts." +
+                                if (settings.walkDetect) " While you walk, fixes speed up to measure the " +
+                                    "walk (see Walks); what is stored and uploaded stays the same." else "",
+                            "測位は最短 ${settings.intervalSec} 秒ごとで、${settings.minMoveM} m 以上動いたときだけ" +
+                                "記録します。端末を再起動しても自動で再開します。" +
+                                if (settings.walkDetect) "歩いているあいだは歩行を測るため測位が速くなります" +
+                                    "（「歩行」タブ）。保存・送信する点は変わりません。" else ""
+                        )
                     else
-                        "Start recording to log your location in the background."
+                        tr("Start recording to log your location in the background.", "「記録を開始」で、裏で位置を記録します。")
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton(
-                        label = if (busy == "track") "…" else if (tracking) "Stop" else "Start recording",
+                        label = if (busy == "track") "…" else if (tracking) tr("Stop", "停止") else tr("Start recording", "記録を開始"),
                         modifier = Modifier.weight(1f),
                         enabled = busy == null,
                         danger = tracking,
                         onClick = onToggleTracking
                     )
                     PrimaryButton(
-                        label = if (busy == "capture") "…" else "Log one now",
+                        label = if (busy == "capture") "…" else tr("Log one now", "今すぐ1点記録"),
                         modifier = Modifier.weight(1f),
                         enabled = busy == null,
                         plain = true,
@@ -106,18 +117,18 @@ fun LogScreen(
 
         item {
             Card {
-                SectionTitle("Stored on this phone")
+                SectionTitle(tr("Stored on this phone", "この端末に保存"))
                 StatRow(
                     listOf(
-                        "%,d".format(stats.total) to "points",
-                        "%,d".format(stats.unsent) to "not uploaded",
-                        Geo.formatDistance(walked) to "last ${points.size} pts",
+                        "%,d".format(stats.total) to tr("points", "点"),
+                        "%,d".format(stats.unsent) to tr("not uploaded", "未送信"),
+                        Geo.formatDistance(walked) to tr("last ${points.size} pts", "直近 ${points.size} 点"),
                     )
                 )
                 if (stats.firstT != null) {
                     Note("${time(stats.firstT)} → ${time(stats.lastT)}")
                 } else {
-                    Note("Nothing recorded yet.")
+                    Note(tr("Nothing recorded yet.", "まだ記録がありません。"))
                 }
             }
         }
@@ -128,25 +139,27 @@ fun LogScreen(
                 fill = if (bad) Hue.badBg else Hue.goodBg,
                 edge = if (bad) Hue.badEdge else Hue.goodEdge
             ) {
-                SectionTitle("Upload")
+                SectionTitle(tr("Upload", "送信"))
                 Body(
-                    "Last upload ${Geo.formatAgo(status.lastUploadAt)}  ·  " +
-                        (if (status.unsent == 0) "all sent" else "%,d queued".format(status.unsent)) +
+                    tr("Last upload ", "最後の送信 ") + Geo.formatAgo(status.lastUploadAt) + "  ·  " +
+                        (if (status.unsent == 0) tr("all sent", "すべて送信済み")
+                        else tr("%,d queued", "未送信 %,d 点").format(status.unsent)) +
                         "  ·  " +
-                        (if (settings.batchMode) "batches of ${settings.batchSize}" else "every fix")
+                        (if (settings.batchMode) tr("batches of ${settings.batchSize}", "${settings.batchSize} 点ずつ")
+                        else tr("every fix", "1点ずつ"))
                 )
                 if (status.lastError.isNotEmpty()) {
                     Note(
-                        status.lastError + if (status.blocked) "  (automatic retries paused)" else "",
+                        status.lastError + if (status.blocked) tr("  (automatic retries paused)", "（自動の再送は止めています）") else "",
                         color = Color(0xFFFFB4B4)
                     )
                 }
                 if (!settings.canUpload) {
-                    Note("Uploads stay queued until the server ID and password are set in Settings.")
+                    Note(tr("Uploads stay queued until the server ID and password are set in Settings.", "設定でサーバーの ID とパスワードを入れるまで、点は送らずに溜めておきます。"))
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp)) {
                     PrimaryButton(
-                        label = if (busy == "flush") "Uploading…" else "Upload now",
+                        label = if (busy == "flush") tr("Uploading…", "送信中…") else tr("Upload now", "今すぐ送信"),
                         modifier = Modifier.weight(1f),
                         enabled = busy == null,
                         onClick = onUploadNow
@@ -157,7 +170,7 @@ fun LogScreen(
 
         item {
             Text(
-                "Recent points" + if (points.isNotEmpty()) " (newest ${points.size})" else "",
+                tr("Recent points", "最近の点") + if (points.isNotEmpty()) tr(" (newest ${points.size})", "（新しい順 ${points.size} 点）") else "",
                 color = Hue.text, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
             )
@@ -165,7 +178,7 @@ fun LogScreen(
 
         if (points.isEmpty()) {
             item {
-                Body("No points yet. Start recording, or tap “Log one now”.")
+                Body(tr("No points yet. Start recording, or tap “Log one now”.", "まだ点がありません。「記録を開始」するか「今すぐ1点記録」を押してください。"))
             }
         }
 
@@ -179,7 +192,7 @@ fun LogScreen(
                     )
                 }
                 Text(
-                    if (p.sent == 1) "sent" else "queued",
+                    if (p.sent == 1) tr("sent", "送信済み") else tr("queued", "未送信"),
                     color = if (p.sent == 1) Hue.good else Hue.warn,
                     fontSize = 11.sp
                 )
@@ -203,14 +216,14 @@ fun MapScreen(
 ) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
-            Pill("Today", rangeKey == "today") { onRange("today") }
-            Pill("7 days", rangeKey == "week") { onRange("week") }
-            Pill("All", rangeKey == "all") { onRange("all") }
+            Pill(tr("Today", "今日"), rangeKey == "today") { onRange("today") }
+            Pill(tr("7 days", "7日間"), rangeKey == "week") { onRange("week") }
+            Pill(tr("All", "すべて"), rangeKey == "all") { onRange("all") }
         }
 
         if (points.isEmpty()) {
             Card {
-                Body("No points in this range yet. Once your location is recorded, the trail appears here.")
+                Body(tr("No points in this range yet. Once your location is recorded, the trail appears here.", "この期間の点はまだありません。位置を記録すると、ここに軌跡が出ます。"))
             }
             return@Column
         }
@@ -231,11 +244,11 @@ fun MapScreen(
                                 LatLon(points.first().lat, points.first().lon),
                                 LatLon(p.lat, p.lon)
                             )
-                        ) + " from the start" +
-                        "  ·  " + (if (p.sent == 1) "uploaded" else "queued")
+                        ) + tr(" from the start", "（出発点から）") +
+                        "  ·  " + (if (p.sent == 1) tr("uploaded", "送信済み") else tr("queued", "未送信"))
                 )
             } else {
-                Body("Tap the trail to inspect a point.")
+                Body(tr("Tap the trail to inspect a point.", "軌跡をタップすると、その点の情報が出ます。"))
             }
         }
 
@@ -247,19 +260,23 @@ fun MapScreen(
             val along = Geo.totalDistance(points.map { LatLon(it.lat, it.lon) })
             StatRow(
                 listOf(
-                    "%,d".format(points.size) to "points drawn",
-                    Geo.formatDistance(direct) to "start → now",
-                    Geo.formatDistance(along) to "along the trail",
+                    "%,d".format(points.size) to tr("points drawn", "描いた点"),
+                    Geo.formatDistance(direct) to tr("start → now", "出発点→現在"),
+                    Geo.formatDistance(along) to tr("along the trail", "軌跡に沿って"),
                 )
             )
             Note(
                 "${time(points.first().t)} → ${time(points.last().t)}" +
-                    if (truncated) "  ·  showing only the newest $maxDraw points" else ""
+                    if (truncated) tr("  ·  showing only the newest $maxDraw points", "  ·  新しい $maxDraw 点だけ表示") else ""
             )
             Note(
-                "The trail is drawn from the stored coordinates alone — no map tiles are " +
-                    "downloaded, so this works offline. Distance “along the trail” is the sum of the " +
-                    "straight lines between fixes, so it reads shorter than the real walked distance."
+                tr(
+                    "The trail is drawn from the stored coordinates alone — no map tiles are " +
+                        "downloaded, so this works offline. Distance “along the trail” is the sum of the " +
+                        "straight lines between fixes, so it reads shorter than the real walked distance.",
+                    "軌跡は保存した座標だけで描いています（地図は読み込まないので圏外でも見られます）。" +
+                        "「軌跡に沿って」は点と点を直線で結んだ合計なので、実際に歩いた距離より短めに出ます。"
+                )
             )
         }
     }
@@ -286,7 +303,7 @@ fun ExportScreen(
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Card {
-            SectionTitle("Format")
+            SectionTitle(tr("Format", "形式"))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
                 Formats.all.forEach { f ->
                     Pill(f.label, formatKey == f.ext) { onFormat(f.ext) }
@@ -294,21 +311,21 @@ fun ExportScreen(
             }
             Note(
                 when (formatKey) {
-                    "gpx" -> "Standard GPS track with a time on every point."
-                    "geojson" -> "One Point feature per fix, for map and GIS tools."
-                    else -> "All fields, one row per point. Opens in any spreadsheet."
+                    "gpx" -> tr("Standard GPS track with a time on every point.", "すべての点に時刻が付いた標準の GPS 軌跡。")
+                    "geojson" -> tr("One Point feature per fix, for map and GIS tools.", "1点ごとの Point。地図・GIS ツール向け。")
+                    else -> tr("All fields, one row per point. Opens in any spreadsheet.", "全項目を1点1行で。表計算ソフトで開けます。")
                 }
             )
         }
 
         Card {
-            SectionTitle("What to include")
+            SectionTitle(tr("What to include", "書き出す範囲"))
             ExportRange.entries.forEach { r ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         ChoiceRow(
                             title = r.label,
-                            subtitle = "%,d points".format(counts[r] ?: 0),
+                            subtitle = tr("%,d points", "%,d 点").format(counts[r] ?: 0),
                             selected = range == r,
                             onClick = { onRange(r) }
                         )
@@ -322,20 +339,20 @@ fun ExportScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.height(18.dp))
                     Text(
-                        progress?.let { "%,d / %,d".format(it.first, it.second) } ?: "Preparing…",
+                        progress?.let { "%,d / %,d".format(it.first, it.second) } ?: tr("Preparing…", "準備中…"),
                         color = Hue.text, fontSize = 14.sp
                     )
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton(
-                        label = if (n == 0) "Nothing to export" else "Share",
+                        label = if (n == 0) tr("Nothing to export", "書き出す点がありません") else tr("Share", "共有"),
                         modifier = Modifier.weight(1f),
                         enabled = n > 0,
                         onClick = onShare
                     )
                     PrimaryButton(
-                        label = "Save to Downloads",
+                        label = tr("Save to Downloads", "ダウンロードに保存"),
                         modifier = Modifier.weight(1f),
                         enabled = n > 0,
                         plain = true,
@@ -343,30 +360,37 @@ fun ExportScreen(
                     )
                 }
                 Note(
-                    "“Share” hands the file to the Android share sheet (Drive, email, a file manager). " +
-                        "“Save to Downloads” writes it straight into your Downloads folder. " +
-                        "Exporting never deletes anything."
+                    tr(
+                        "“Share” hands the file to the Android share sheet (Drive, email, a file manager). " +
+                            "“Save to Downloads” writes it straight into your Downloads folder. " +
+                            "Exporting never deletes anything.",
+                        "「共有」は Android の共有メニュー（ドライブ・メール・ファイル管理など）に渡します。" +
+                            "「ダウンロードに保存」はダウンロードフォルダーへ直接書き込みます。書き出しても何も消えません。"
+                    )
                 )
             }
         }
 
         if (lastResult != null) {
             Card(fill = Hue.goodBg, edge = Hue.goodEdge) {
-                SectionTitle("Exported")
+                SectionTitle(tr("Exported", "書き出しました"))
                 Body(lastResult)
             }
         }
 
         Card {
-            SectionTitle("Columns in the CSV")
+            SectionTitle(tr("Columns in the CSV", "CSV の列"))
             Text(
                 com.usepocket.geologger.export.CsvFormat.HEADER,
                 color = Hue.dim, fontSize = 11.sp, lineHeight = 16.sp,
                 modifier = Modifier.padding(top = 8.dp)
             )
             Note(
-                "Timestamps are the moment the phone took the fix. `uploaded` is 1 once the point " +
-                    "has been accepted by the server."
+                tr(
+                    "Timestamps are the moment the phone took the fix. `uploaded` is 1 once the point " +
+                        "has been accepted by the server.",
+                    "時刻は端末が測位した時刻です。`uploaded` はサーバーが受け取った点で 1 になります。"
+                )
             )
         }
     }
@@ -391,27 +415,27 @@ fun SettingsScreen(
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Card {
-            SectionTitle("Server account")
+            SectionTitle(tr("Server account", "サーバーのアカウント"))
             Field(
-                "Upload URL", s.serverUrl,
+                tr("Upload URL", "送信先 URL"), s.serverUrl,
                 { onChange(s.copy(serverUrl = it), false, true) },
                 placeholder = Settings.DEFAULT_URL,
                 keyboard = androidx.compose.ui.text.input.KeyboardType.Uri
             )
             if (urlWarn != null) Note(urlWarn, color = Hue.warn)
-            Field("ID", s.userId, { onChange(s.copy(userId = it), false, true) }, placeholder = "required")
-            Field("Password", s.password, { onChange(s.copy(password = it), false, true) }, password = true, placeholder = "required")
+            Field("ID", s.userId, { onChange(s.copy(userId = it), false, true) }, placeholder = tr("required", "必須"))
+            Field(tr("Password", "パスワード"), s.password, { onChange(s.copy(password = it), false, true) }, password = true, placeholder = tr("required", "必須"))
             Field(
-                "Category code (blank, or exactly 3 characters)",
+                tr("Category code (blank, or exactly 3 characters)", "分類コード（空欄、またはちょうど3文字）"),
                 s.classCode,
                 { if (it.length <= 3) onChange(s.copy(classCode = it), false, true) },
                 error = clsError,
-                placeholder = "(not sent when blank)"
+                placeholder = tr("(not sent when blank)", "（空欄なら送りません）")
             )
-            Note("Stored on this phone only. The ID and password are sent with every upload, so use https.")
+            Note(tr("Stored on this phone only. The ID and password are sent with every upload, so use https.", "この端末の中だけに保存します。ID とパスワードは毎回の送信に含まれるので、https を使ってください。"))
             Spacer(Modifier.height(12.dp))
             Text(
-                "Open the site that stores these points ↗",
+                tr("Open the site that stores these points ↗", "点を保存しているサイトを開く ↗"),
                 color = Hue.pick, fontSize = 13.sp,
                 modifier = Modifier.padding(top = 4.dp).fillMaxWidth()
                     .clickable(onClick = onOpenSite)
@@ -419,18 +443,18 @@ fun SettingsScreen(
         }
 
         Card {
-            SectionTitle("Sending")
+            SectionTitle(tr("Sending", "送信のしかた"))
             ChoiceRow(
-                "Send every fix", "One request per point.",
+                tr("Send every fix", "1点ずつ送る"), tr("One request per point.", "1点ごとに1回送ります。"),
                 !s.batchMode
             ) { onChange(s.copy(batchMode = false), false, true) }
             ChoiceRow(
-                "Send in batches", "Fewer requests, easier on the battery.",
+                tr("Send in batches", "まとめて送る"), tr("Fewer requests, easier on the battery.", "送る回数が減り、電池にやさしくなります。"),
                 s.batchMode
             ) { onChange(s.copy(batchMode = true), false, false) }
 
             if (s.batchMode) {
-                Text("Batch size", color = Hue.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+                Text(tr("Batch size", "まとめる点数"), color = Hue.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(5, 10, 15, 20, 25, 30, 40, 50).forEach { v ->
                         Pill("$v", s.batchSize == v) { onChange(s.copy(batchSize = v), false, false) }
@@ -439,96 +463,130 @@ fun SettingsScreen(
             }
 
             SwitchRow(
-                "Send timestamps (t)",
-                "Turn on only once the server accepts t. Until then every upload fails with 400.",
+                tr("Send timestamps (t)", "時刻（t）も送る"),
+                tr("Turn on only once the server accepts t. Until then every upload fails with 400.", "サーバーが t を受け付けるようになってからオンにしてください。それまでは送信がすべて 400 で失敗します。"),
                 s.sendTime
             ) { onChange(s.copy(sendTime = it), false, true) }
 
             Note(
                 if (s.batchMode)
-                    "Points are held until ${s.batchSize} have piled up, then sent in one request. " +
-                        "Standing still does not fill the batch, so a half-full batch waits until you " +
-                        "move again — use “Upload now” on the Log tab to flush it."
+                    tr(
+                        "Points are held until ${s.batchSize} have piled up, then sent in one request. " +
+                            "Standing still does not fill the batch, so a half-full batch waits until you " +
+                            "move again — use “Upload now” on the Log tab to flush it.",
+                        "${s.batchSize} 点たまるまで待ってから、1回で送ります。止まっているあいだは点が増えないので、" +
+                            "途中までたまった分は動き出すまで待ちます。すぐ送るには「記録」タブの「今すぐ送信」を使ってください。"
+                    )
                 else
-                    "Each new point is sent on its own, so the time recorded on the server stays close " +
-                        "to the real fix time."
+                    tr(
+                        "Each new point is sent on its own, so the time recorded on the server stays close " +
+                            "to the real fix time.",
+                        "新しい点をその都度送るので、サーバーに残る時刻が実際の測位時刻に近くなります。"
+                    )
             )
         }
 
         Card {
-            SectionTitle("Recording")
-            Text("Minimum interval between fixes", color = Hue.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
+            SectionTitle(tr("Recording", "記録"))
+            Text(tr("Minimum interval between fixes", "測位の最短間隔"), color = Hue.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(30 to "30 s", 60 to "1 min", 180 to "3 min", 300 to "5 min", 900 to "15 min").forEach { (v, l) ->
+                listOf(30 to tr("30 s", "30秒"), 60 to tr("1 min", "1分"), 180 to tr("3 min", "3分"), 300 to tr("5 min", "5分"), 900 to tr("15 min", "15分")).forEach { (v, l) ->
                     Pill(l, s.intervalSec == v) { onChange(s.copy(intervalSec = v), true, false) }
                 }
             }
 
-            Text("Minimum movement before a point is kept", color = Hue.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
+            Text(tr("Minimum movement before a point is kept", "点を残す最小の移動距離"), color = Hue.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0, 10, 20, 30, 50, 100).forEach { v ->
-                    Pill(if (v == 0) "Keep all" else "$v m", s.minMoveM == v) { onChange(s.copy(minMoveM = v), true, false) }
+                    Pill(if (v == 0) tr("Keep all", "すべて残す") else "$v m", s.minMoveM == v) { onChange(s.copy(minMoveM = v), true, false) }
                 }
             }
             Note(
-                "Measured from the last point that was kept, not from the previous fix — otherwise " +
-                    "creeping along below the threshold would never record anything. “Keep all” stores " +
-                    "every fix, including the jitter while you stand still."
+                tr(
+                    "Measured from the last point that was kept, not from the previous fix — otherwise " +
+                        "creeping along below the threshold would never record anything. “Keep all” stores " +
+                        "every fix, including the jitter while you stand still.",
+                    "直前の測位ではなく、最後に残した点からの距離で判定します（そうしないと、少しずつ動いた" +
+                        "ときに何も残らないため）。「すべて残す」は止まっているときのぶれも含めて全部残します。"
+                )
             )
 
             SwitchRow(
-                "High accuracy",
-                "Uses GPS only, ignoring the coarser network provider. Better fixes, shorter battery life.",
+                tr("High accuracy", "高精度"),
+                tr("Uses GPS only, ignoring the coarser network provider. Better fixes, shorter battery life.", "精度の低いネットワーク測位を使わず GPS だけにします。精度は上がり、電池の持ちは短くなります。"),
                 s.highAccuracy
             ) { onChange(s.copy(highAccuracy = it), true, false) }
 
             SwitchRow(
-                "Detect walks",
-                "Reads the phone's step sensor. While you walk, a fix is taken every " +
-                    "${com.usepocket.geologger.walk.WalkRules.FAST_INTERVAL_MS / 1000} s to measure " +
-                    "the walk, then the normal interval comes back when you stop. Stored and uploaded " +
-                    "points are unchanged.",
+                tr("Detect walks", "歩行を検知する"),
+                tr(
+                    "Reads the phone's step sensor. While you walk, a fix is taken every " +
+                        "${com.usepocket.geologger.walk.WalkRules.FAST_INTERVAL_MS / 1000} s to measure " +
+                        "the walk, then the normal interval comes back when you stop. Stored and uploaded " +
+                        "points are unchanged. Walks can also be started by hand on the Walks tab.",
+                    "端末の歩数センサーを読みます。歩いているあいだは歩行を測るため " +
+                        "${com.usepocket.geologger.walk.WalkRules.FAST_INTERVAL_MS / 1000} 秒ごとに測位し、" +
+                        "止まると元の間隔に戻ります。保存・送信する点は変わりません。" +
+                        "「歩行」タブから手動で始めることもできます。"
+                ),
                 s.walkDetect
             ) { onChange(s.copy(walkDetect = it), true, false) }
         }
 
         Card {
-            SectionTitle("Stored data")
+            SectionTitle(tr("Stored data", "保存データ"))
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton("Remove old uploaded", Modifier.weight(1f), plain = true, onClick = onPrune)
-                PrimaryButton("Delete all", Modifier.weight(1f), danger = true, onClick = onDeleteAll)
+                PrimaryButton(tr("Remove old uploaded", "古い送信済みを削除"), Modifier.weight(1f), plain = true, onClick = onPrune)
+                PrimaryButton(tr("Delete all", "すべて削除"), Modifier.weight(1f), danger = true, onClick = onDeleteAll)
             }
-            Note("Exporting never deletes anything. Use these only to free up space.")
+            Note(tr("Exporting never deletes anything. Use these only to free up space.", "書き出しても何も消えません。これらは空き容量を作りたいときだけ使ってください。"))
         }
 
         Card {
-            SectionTitle("Android settings")
+            SectionTitle(tr("Android settings", "Android の設定"))
             Body(
-                "Background logging needs location access set to “Allow all the time”. With " +
-                    "“Only while using the app”, recording stops as soon as the screen goes off."
+                tr(
+                    "Background logging needs location access set to “Allow all the time”. With " +
+                        "“Only while using the app”, recording stops as soon as the screen goes off.",
+                    "裏で記録するには、位置情報を「常に許可」にする必要があります。「アプリの使用中のみ」だと、" +
+                        "画面が消えたとたんに記録が止まります。"
+                )
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                "Open app permissions ↗",
+                tr("Open app permissions ↗", "アプリの権限を開く ↗"),
                 color = Hue.pick, fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenAppSettings)
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "Exclude from battery optimisation ↗",
+                tr("Exclude from battery optimisation ↗", "電池の最適化の対象外にする ↗"),
                 color = Hue.pick, fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onBatterySettings)
             )
             Note(
-                "Some manufacturers (Xiaomi, Huawei and others) stop foreground services " +
-                    "aggressively. If recording keeps dying, exclude this app from battery optimisation."
+                tr(
+                    "Some manufacturers (Xiaomi, Huawei and others) stop foreground services " +
+                        "aggressively. If recording keeps dying, exclude this app from battery optimisation.",
+                    "メーカーによっては（Xiaomi・Huawei など）記録中のサービスをすぐ止めてしまいます。" +
+                        "記録が何度も止まるなら、このアプリを電池の最適化の対象外にしてください。"
+                )
             )
         }
 
         Card {
-            SectionTitle("About")
+            SectionTitle(tr("Language", "表示言語"))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+                listOf("auto" to tr("Phone setting", "端末に合わせる"), "en" to "English", "ja" to "日本語").forEach { (v, l) ->
+                    Pill(l, s.lang == v) { onChange(s.copy(lang = v), false, false) }
+                }
+            }
+        }
+
+        Card {
+            SectionTitle(tr("About", "このアプリについて"))
             Body("GeoLogger $version")
-            Note("Made by usePocket (usepocket.com)")
+            Note(tr("Made by usePocket (usepocket.com)", "開発元: usePocket（usepocket.com）"))
         }
     }
 }

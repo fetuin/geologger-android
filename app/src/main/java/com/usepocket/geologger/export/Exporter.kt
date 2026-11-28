@@ -1,5 +1,6 @@
 package com.usepocket.geologger.export
 
+import com.usepocket.geologger.i18n.tr
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -13,11 +14,20 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class ExportRange(val key: String, val label: String) {
-    ALL("all", "All points"),
-    TODAY("today", "Today"),
-    WEEK("week", "Last 7 days"),
-    UNSENT("unsent", "Not uploaded yet"),
+enum class ExportRange(val key: String) {
+    ALL("all"),
+    TODAY("today"),
+    WEEK("week"),
+    UNSENT("unsent");
+
+    /** 画面に出す名前（表示言語に合わせる） */
+    val label: String
+        get() = when (this) {
+            ALL -> tr("All points", "すべての点")
+            TODAY -> tr("Today", "今日")
+            WEEK -> tr("Last 7 days", "直近7日")
+            UNSENT -> tr("Not uploaded yet", "未送信のもの")
+        }
 }
 
 data class ExportResult(
@@ -70,7 +80,7 @@ object Exporter {
         val unsent = unsentOnly(range)
         val total = db.countFor(since, unsent)
         if (total == 0) {
-            return ExportResult(false, "There are no points in that range yet.")
+            return ExportResult(false, tr("There are no points in that range yet.", "その範囲にはまだ点がありません。"))
         }
 
         // FileProvider で公開する場所（file_paths.xml の cache-path と合わせる）
@@ -129,7 +139,7 @@ object Exporter {
             }
             val resolver = context.contentResolver
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Could not create the file in Downloads")
+                ?: throw IllegalStateException(tr("Could not create the file in Downloads", "ダウンロードにファイルを作れませんでした"))
             resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)

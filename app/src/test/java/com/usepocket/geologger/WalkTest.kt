@@ -17,6 +17,8 @@ import org.junit.Test
 import java.util.TimeZone
 
 class WalkDetectorTest {
+    init { com.usepocket.geologger.i18n.I18n.mode = "en" }
+
 
     private val t0 = 1_800_000_000_000L
 
@@ -121,6 +123,8 @@ class WalkDetectorTest {
 }
 
 class WalkDistanceTest {
+    init { com.usepocket.geologger.i18n.I18n.mode = "en" }
+
 
     private val t0 = 1_800_000_000_000L
 
@@ -176,6 +180,8 @@ class WalkDistanceTest {
 }
 
 class WalkMiscTest {
+    init { com.usepocket.geologger.i18n.I18n.mode = "en" }
+
 
     @Test
     fun `歩行中も保存は設定間隔ごと`() {

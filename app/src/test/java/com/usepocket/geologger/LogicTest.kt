@@ -16,6 +16,8 @@ import org.junit.Test
 import java.net.URLDecoder
 
 class GeoTest {
+    init { com.usepocket.geologger.i18n.I18n.mode = "en" }
+
 
     @Test
     fun `距離は実測に近い`() {
@@ -86,6 +88,8 @@ class GeoTest {
 }
 
 class ProtocolTest {
+    init { com.usepocket.geologger.i18n.I18n.mode = "en" }
+
 
     private val base = Protocol.UploadSettings(
         serverUrl = "https://example.com/geologger.cgi",
@@ -174,6 +178,8 @@ class ProtocolTest {
 }
 
 class FormatTest {
+    init { com.usepocket.geologger.i18n.I18n.mode = "en" }
+
 
     private val rows = listOf(
         Point(1, 1791357596, 35.6812, 139.7671, 12.3, 40.5, 1.25, 1),

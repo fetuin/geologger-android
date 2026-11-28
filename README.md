@@ -16,7 +16,8 @@ Pebble ウォッチフェイス「GPS Trail」の送信部分を Android 単体�
 | 送信 | 自分のサーバーへ POST。圏外ぶんは溜めて後で送る |
 | 書き出し | CSV / GPX / GeoJSON、共有またはダウンロードへ保存 |
 | 地図 | 記録した座標だけで軌跡を描画（タイルを読まないのでオフライン可） |
-| 歩行 | 歩数センサーで歩行を検知し、1回ごとの距離・時間・速度・歩数を端末に残す（送信はしない） |
+| 歩行 | 歩数センサーで歩行を検知（手動でも開始・終了可）。1回ごとの距離・時間・速度・歩数・歩幅と推移グラフを端末に残す（送信はしない） |
+| 表示 | 英語 / 日本語（既定は端末の言語） |
 
 ## ビルド
 
@@ -26,7 +27,7 @@ Gradle はラッパーが用意します。
 ```bash
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
-./gradlew testDebugUnitTest     # 単体テスト 35 件
+./gradlew testDebugUnitTest     # 単体テスト 48 件
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/
 ./gradlew assembleRelease       # 署名設定があれば署名済みで出る
 ./gradlew lintRelease           # app/build/reports/lint-results-release.html
@@ -169,7 +170,21 @@ Activity Recognition API（Play 開発者サービス）は使いません。And
   （次にサービスが起きたときに1回分として閉じます）
 - 歩数の検知は記録中（前景サービスが動いているあいだ）だけ行います
 
-DB は版 2 で `walks` 表を足しました（`points` には手を付けていません）。
+### 1.3 で足したもの
+
+- **手動の開始・終了**: Walks タブの「Start walk / End walk」。手動の歩行は自動では一時停止も
+  終了もせず、そのあいだ測位は 5 秒ごとのまま。距離は乗り物の区間だけ除いて常に足します。
+  自動の歩行の途中で「Start walk」を押すと、その歩行を手動に切り替えて続けます。
+  手で始めた・終えた歩行は短くても必ず残します。自動検知がオフでも手動の歩行中は歩数センサーを使います
+- **推移**: 歩行中 10 秒ごとに距離・歩数の累計を `walk_samples` に残し、1分以上の区間
+  （点が50個ほどになるよう30秒単位で伸ばす）に区切って速度と歩幅を出します（`walk/WalkSeries.kt`）。
+  歩幅 = 区間の距離 ÷ 区間の歩数。20歩未満の区間と 2.5m を超える歩幅は出しません
+- **詳細画面**: 平均歩幅・ピッチと、速度・歩幅の2枚のグラフ（目盛りが違うので重ねない）。ここから削除
+- **表示言語**: `i18n/I18n.kt`。文言は呼ぶ場所で `tr("English", "日本語")` と並べて書きます。
+  `I18n.mode` は Compose の状態なので、切り替えるとその場で描き直されます。通知の文言も同じ関数
+
+DB は版 2 で `walks` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
+（`points` には手を付けていません）。
 
 ## ファイル構成
 
@@ -185,10 +200,12 @@ app/src/main/java/com/usepocket/geologger/
   service/BootReceiver.kt    再起動・アプリ更新のあとに記録を再開する
   walk/Walk.kt               歩行の判定・距離・書式            ← 単体テスト対象
   walk/StepSource.kt         歩数センサーの読み取り
+  walk/WalkSeries.kt         速度・歩幅の推移、平均歩幅・ピッチ    ← 単体テスト対象
+  i18n/I18n.kt               英語 / 日本語の切り替え
   export/Formats.kt          CSV / GPX / GeoJSON の整形    ← 単体テスト対象
   export/Exporter.kt         書き出し・共有・ダウンロード保存
   ui/                        Compose の画面（Log / Walks / Map / Export / Settings）
-app/src/test/                単体テスト 35 件
+app/src/test/                単体テスト 48 件
 docs/                        配布ページ一式（そのままサーバーへ上げる）
 tools/make_icons.py          アイコン生成
 ```

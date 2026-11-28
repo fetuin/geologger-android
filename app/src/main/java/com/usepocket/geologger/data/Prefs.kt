@@ -16,6 +16,7 @@ data class Settings(
     val intervalSec: Int = 60,       // 測位の最短間隔
     val highAccuracy: Boolean = false,
     val walkDetect: Boolean = true,  // 歩数センサーで歩行を検知し、歩行中は測位を速める
+    val lang: String = "auto",       // 表示言語 auto / en / ja
 ) {
     val canUpload: Boolean
         get() = serverUrl.isNotEmpty() && userId.isNotEmpty() && password.isNotEmpty()
@@ -54,6 +55,7 @@ object Prefs {
             intervalSec = p.getInt("intervalSec", 60).coerceIn(10, 3600),
             highAccuracy = p.getBoolean("highAccuracy", false),
             walkDetect = p.getBoolean("walkDetect", true),
+            lang = com.usepocket.geologger.i18n.I18n.normalize(p.getString("lang", "auto")),
         )
         cache = s
         return s
@@ -80,6 +82,7 @@ object Prefs {
             putInt("intervalSec", clean.intervalSec)
             putBoolean("highAccuracy", clean.highAccuracy)
             putBoolean("walkDetect", clean.walkDetect)
+            putString("lang", com.usepocket.geologger.i18n.I18n.normalize(clean.lang))
             apply()
         }
         cache = clean

@@ -27,6 +27,8 @@ import com.usepocket.geologger.R
 import com.usepocket.geologger.data.PointDb
 import com.usepocket.geologger.data.Prefs
 import com.usepocket.geologger.geo.Geo
+import com.usepocket.geologger.i18n.I18n
+import com.usepocket.geologger.i18n.tr
 import com.usepocket.geologger.geo.LatLon
 import com.usepocket.geologger.net.Uploader
 import com.usepocket.geologger.walk.Fix
@@ -62,6 +64,9 @@ class LocationService : Service(), LocationListener {
         const val ACTION_STOP = "com.usepocket.geologger.STOP"
         /** 設定が変わったときに間隔を入れ直すため */
         const val ACTION_RECONFIGURE = "com.usepocket.geologger.RECONFIGURE"
+        /** 画面の「Start walk」「End walk」 */
+        const val ACTION_WALK_START = "com.usepocket.geologger.WALK_START"
+        const val ACTION_WALK_STOP = "com.usepocket.geologger.WALK_STOP"
 
         /** 画面側が記録件数の変化を知るためのブロードキャスト */
         const val BROADCAST_POINT = "com.usepocket.geologger.POINT_RECORDED"
@@ -69,13 +74,13 @@ class LocationService : Service(), LocationListener {
         /** 歩行の状態や記録が変わったときのブロードキャスト */
         const val BROADCAST_WALK = "com.usepocket.geologger.WALK_CHANGED"
 
-        /** 歩行中に途中経過を DB へ書く間隔。アプリが落ちても、ここまでは残る */
-        private const val WALK_SAVE_EVERY_MS = 15_000L
-        private const val WALK_TICK_MS = 15_000L
+        /** 歩行中に途中経過を DB へ書く間隔（推移グラフのサンプルも兼ねる）。落ちてもここまでは残る */
+        private const val WALK_SAVE_EVERY_MS = WalkRules.SAMPLE_EVERY_MS
+        private const val WALK_TICK_MS = 10_000L
 
         /**
          * 画面に出す歩行検知の状態。
-         * off / no-permission / no-sensor / idle / walking / paused
+         * off / no-permission / no-sensor / idle / walking / paused / manual
          */
         @Volatile
         var walkStatus: String = "off"
@@ -117,6 +122,19 @@ class LocationService : Service(), LocationListener {
             }
         }
 
+        /** 歩行を手で始める・終える。記録中（サービスが動いている）ときだけ意味がある */
+        fun walkStart(context: Context) = sendWalk(context, ACTION_WALK_START)
+        fun walkStop(context: Context) = sendWalk(context, ACTION_WALK_STOP)
+
+        private fun sendWalk(context: Context, action: String) {
+            if (!isRunning) return
+            try {
+                context.startService(Intent(context, LocationService::class.java).setAction(action))
+            } catch (e: Exception) {
+                Log.w(TAG, "歩行の指示を送れなかった", e)
+            }
+        }
+
         fun reconfigure(context: Context) {
             if (Prefs.isTracking(context)) {
                 context.startService(
@@ -131,7 +149,7 @@ class LocationService : Service(), LocationListener {
     private lateinit var lm: LocationManager
     private var listening = false
     private var storedCount = 0
-    private var lastText = "Waiting for a fix…"
+    private var lastText = ""
 
     // ---- 歩行（ここの変数はすべてメインスレッドで触る）
     private val main = Handler(Looper.getMainLooper())
@@ -158,6 +176,8 @@ class LocationService : Service(), LocationListener {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        I18n.mode = Prefs.load(this).lang
+        lastText = tr("Waiting for a fix…", "位置を取得しています…")
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         createChannel()
         // 前回落ちたときに閉じ損ねた歩行を先に片付ける（新しい歩行より前に走る）
@@ -181,7 +201,22 @@ class LocationService : Service(), LocationListener {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_WALK_START, ACTION_WALK_STOP -> {
+                // 記録していないのに届いたら（普通は起きない）何もせず終わる
+                if (!listening) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                val now = System.currentTimeMillis()
+                val events = if (intent.action == ACTION_WALK_START) detector.manualStart(now)
+                else listOfNotNull(detector.manualStop(now))
+                applyStepConfig()
+                handleWalk(events)
+                if (intent.action == ACTION_WALK_STOP) applyStepConfig()
+                return START_STICKY
+            }
             ACTION_RECONFIGURE -> {
+                I18n.mode = Prefs.load(this).lang
                 startForegroundCompat()
                 stopListening()
                 startListening()
@@ -221,7 +256,7 @@ class LocationService : Service(), LocationListener {
         if (listening) return
         if (!hasLocationPermission()) {
             Log.w(TAG, "権限がないので記録を開始できない")
-            lastText = "Location permission is missing"
+            lastText = tr("Location permission is missing", "位置情報の権限がありません")
             updateNotification()
             return
         }
@@ -245,7 +280,7 @@ class LocationService : Service(), LocationListener {
             }
         }
         if (providers.isEmpty()) {
-            lastText = "No location provider on this device"
+            lastText = tr("No location provider on this device", "この端末では位置情報を取得できません")
             updateNotification()
             return
         }
@@ -269,7 +304,7 @@ class LocationService : Service(), LocationListener {
             Log.i(TAG, "記録開始 providers=$providers minTime=${minTime}ms minDist=${minDist}m fast=$fast")
         } catch (e: SecurityException) {
             Log.w(TAG, "requestLocationUpdates が拒否された", e)
-            lastText = "Location permission is missing"
+            lastText = tr("Location permission is missing", "位置情報の権限がありません")
             updateNotification()
         }
     }
@@ -328,7 +363,10 @@ class LocationService : Service(), LocationListener {
         val last = db.lastPoint()?.let { LatLon(it.lat, it.lon) }
         val (store, moved) = Geo.shouldStore(last, p, s.minMoveM)
         if (!store) {
-            lastText = "Still within ${moved?.toInt() ?: 0} m — not recorded"
+            lastText = tr(
+                "Still within ${moved?.toInt() ?: 0} m — not recorded",
+                "移動 ${moved?.toInt() ?: 0} m 以内のため記録していません"
+            )
             updateNotification()
             return
         }
@@ -357,44 +395,54 @@ class LocationService : Service(), LocationListener {
 
     // ------------------------------------------------------------ 歩行
 
-    /** 設定と権限に合わせて歩数センサーを付けたり外したりする */
+    /**
+     * 設定と権限に合わせて歩数センサーを付けたり外したりする。
+     * 自動検知がオフでも、手動の歩行中は歩数を数えるためにセンサーを使う。
+     */
     private fun applyStepConfig() {
-        val want = Prefs.load(this).walkDetect
-        if (!want) {
+        val detect = Prefs.load(this).walkDetect
+        detector.autoStart = detect
+        if (!detect && !detector.manual) {
             stopSteps()
-            walkStatus = "off"
             notifyWalkChanged()
             return
         }
         val src = steps ?: StepSource(this) { t, n -> handleWalk(detector.onSteps(t, n)) }
         steps = src
-        walkStatus = when (src.start()) {
-            StepSource.Status.LISTENING -> stateName()
+        sensorStatus = when (src.start()) {
+            StepSource.Status.LISTENING -> null
             StepSource.Status.NO_PERMISSION -> "no-permission"
             StepSource.Status.NO_SENSOR -> "no-sensor"
             StepSource.Status.OFF -> "off"
         }
+        walkStatus = statusName()
         notifyWalkChanged()
     }
+
+    /** 歩数センサーが使えない理由（使えていれば null） */
+    private var sensorStatus: String? = "off"
 
     /** 歩数センサーを外す。歩行中だったらその場で1回分として閉じる */
     private fun stopSteps() {
         steps?.stop()
         steps = null
+        sensorStatus = "off"
         detector.finish()?.let { handleWalk(listOf(it)) }
         walkStatus = "off"
     }
 
-    private fun stateName() = when (detector.state) {
-        WalkState.IDLE -> "idle"
-        WalkState.WALKING -> "walking"
-        WalkState.PAUSED -> "paused"
+    private fun statusName(): String = when {
+        detector.manual -> "manual"
+        detector.state == WalkState.WALKING -> "walking"
+        detector.state == WalkState.PAUSED -> "paused"
+        sensorStatus != null -> sensorStatus!!
+        else -> "idle"
     }
 
     /** 歩行の出来事を受けて、測位の速さ・DB・通知を合わせる（メインスレッド） */
     private fun handleWalk(events: List<WalkEvent>) {
         if (events.isEmpty()) {
-            if (detector.state == WalkState.WALKING) saveWalkProgress(force = false)
+            if (detector.state != WalkState.IDLE) saveWalkProgress(force = false)
             return
         }
         for (e in events) {
@@ -403,9 +451,13 @@ class LocationService : Service(), LocationListener {
                     walkDist.reset()
                     val startT = e.startMs / 1000
                     val st = detector.steps
+                    val manual = detector.manual
                     worker.execute {
                         runCatching {
-                            walkRowId = PointDb.get(this).walkInsert(startT, startT, st, 0.0, 0)
+                            val db = PointDb.get(this)
+                            val id = db.walkInsert(startT, startT, st, 0.0, 0, manual)
+                            walkRowId = id
+                            db.walkSample(id, startT, 0.0, 0)
                         }
                     }
                     lastWalkSaveAt = SystemClock.elapsedRealtime()
@@ -417,6 +469,7 @@ class LocationService : Service(), LocationListener {
                     // 立ち止まっていたあいだの移動（乗り物など）は距離に足さない
                     walkDist.breakTrail()
                     setFast(true)
+                    saveWalkProgress(force = true)
                 }
                 WalkEvent.Paused -> {
                     saveWalkProgress(force = true)
@@ -429,42 +482,53 @@ class LocationService : Service(), LocationListener {
                     val st = e.steps
                     val dist = walkDist.meters
                     val fixes = walkDist.fixes
+                    val manual = e.manual
                     worker.execute {
                         runCatching {
                             val db = PointDb.get(this)
                             walkRowId?.let { id ->
-                                if (keep) db.walkUpdate(id, startT, endT, st, dist, fixes, done = true)
-                                else db.walkDelete(id)
+                                if (keep) {
+                                    db.walkSample(id, endT, dist, st)
+                                    db.walkUpdate(id, startT, endT, st, dist, fixes, done = true, manual = manual)
+                                } else {
+                                    db.walkDelete(id)
+                                }
                             }
                             walkRowId = null
                         }
                     }
-                    Log.i(TAG, "歩行終了 keep=$keep steps=$st dist=${dist.toInt()}m")
+                    Log.i(TAG, "歩行終了 keep=$keep manual=$manual steps=$st dist=${dist.toInt()}m")
                     walkDist.reset()
                     setFast(false)
                     main.removeCallbacks(walkTicker)
                 }
             }
         }
-        if (steps != null) walkStatus = stateName()
+        if (steps != null || detector.state != WalkState.IDLE) walkStatus = statusName()
         updateNotification()
         notifyWalkChanged()
     }
 
-    /** 歩行中の途中経過を DB に書く。頻繁すぎないよう間引く */
+    /** 歩行中の途中経過を DB に書き、推移グラフ用のサンプルを1つ残す。頻繁すぎないよう間引く */
     private fun saveWalkProgress(force: Boolean) {
         if (detector.state == WalkState.IDLE) return
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastWalkSaveAt < WALK_SAVE_EVERY_MS) return
         lastWalkSaveAt = now
         val startT = detector.startMs / 1000
-        val endT = detector.lastStepMs / 1000
+        val endT = detector.currentEndMs(System.currentTimeMillis()) / 1000
+        val nowT = System.currentTimeMillis() / 1000
         val st = detector.steps
         val dist = walkDist.meters
         val fixes = walkDist.fixes
+        val manual = detector.manual
         worker.execute {
             runCatching {
-                walkRowId?.let { PointDb.get(this).walkUpdate(it, startT, endT, st, dist, fixes, done = false) }
+                walkRowId?.let { id ->
+                    val db = PointDb.get(this)
+                    db.walkSample(id, nowT, dist, st)
+                    db.walkUpdate(id, startT, endT, st, dist, fixes, done = false, manual = manual)
+                }
             }
         }
         updateNotification()
@@ -491,11 +555,14 @@ class LocationService : Service(), LocationListener {
         val nm = getSystemService(NotificationManager::class.java)
         val ch = NotificationChannel(
             CHANNEL_ID,
-            "Recording",
+            tr("Recording", "記録中"),
             // 記録中ずっと出る通知なので、音も出さず一覧でも静かにしておく
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Shown while GeoLogger is recording your location"
+            description = tr(
+                "Shown while GeoLogger is recording your location",
+                "GeoLogger が位置を記録しているあいだ表示されます"
+            )
             setShowBadge(false)
         }
         nm.createNotificationChannel(ch)
@@ -514,23 +581,25 @@ class LocationService : Service(), LocationListener {
             Intent(this, LocationService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val walkLine = Geo.formatDistance(walkDist.meters) + " · " +
+            WalkFormat.duration(detector.currentEndMs(System.currentTimeMillis()) - detector.startMs)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_logging)
             .setContentTitle(
                 when (detector.state) {
-                    WalkState.WALKING ->
-                        "Walking · " + Geo.formatDistance(walkDist.meters) + " · " +
-                            WalkFormat.duration(detector.lastStepMs - detector.startMs)
-                    WalkState.PAUSED -> "GeoLogger is recording · walk paused"
-                    WalkState.IDLE -> "GeoLogger is recording"
+                    WalkState.WALKING -> tr("Walking", "歩行中") + " · " + walkLine
+                    WalkState.PAUSED -> tr("GeoLogger is recording · walk paused", "GeoLogger 記録中 · 歩行は一時停止")
+                    WalkState.IDLE -> tr("GeoLogger is recording", "GeoLogger 記録中")
                 }
             )
             .setContentText(lastText)
-            .setSubText(if (storedCount > 0) "$storedCount points this session" else null)
+            .setSubText(
+                if (storedCount > 0) tr("$storedCount points this session", "今回 $storedCount 点") else null
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
-            .addAction(0, "Stop", stop)
+            .addAction(0, tr("Stop", "停止"), stop)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }

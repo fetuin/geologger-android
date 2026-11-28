@@ -1,5 +1,6 @@
 package com.usepocket.geologger.net
 
+import com.usepocket.geologger.i18n.tr
 import com.usepocket.geologger.data.Point
 import java.io.UnsupportedEncodingException
 import java.net.URLEncoder
@@ -80,7 +81,7 @@ object Protocol {
     fun validateClassCode(code: String): String? {
         val c = code.trim()
         return if (c.isEmpty() || c.length == 3) null
-        else "Category code must be blank or exactly 3 characters."
+        else tr("Category code must be blank or exactly 3 characters.", "分類コードは空欄か、ちょうど3文字にしてください。")
     }
 
     /**
@@ -90,11 +91,15 @@ object Protocol {
     fun checkUrl(url: String): String? {
         val u = url.trim()
         if (!Regex("^https?://.+").containsMatchIn(u)) {
-            return "Enter a full URL starting with http:// or https://"
+            return tr("Enter a full URL starting with http:// or https://", "http:// か https:// で始まる URL を入れてください")
         }
         if (u.startsWith("http://", ignoreCase = true)) {
-            return "Plain http:// can be redirected to https://, which drops the POST body. " +
-                "Use https:// if the server supports it."
+            return tr(
+                "Plain http:// can be redirected to https://, which drops the POST body. " +
+                    "Use https:// if the server supports it.",
+                "http:// は https:// へ転送されることがあり、そのとき送った中身が消えます。" +
+                    "サーバーが対応していれば https:// を使ってください。"
+            )
         }
         return null
     }

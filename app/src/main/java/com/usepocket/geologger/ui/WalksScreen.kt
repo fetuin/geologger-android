@@ -1,5 +1,6 @@
 package com.usepocket.geologger.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usepocket.geologger.data.Walk
 import com.usepocket.geologger.geo.Geo
+import com.usepocket.geologger.i18n.I18n
+import com.usepocket.geologger.i18n.tr
 import com.usepocket.geologger.walk.WalkDay
 import com.usepocket.geologger.walk.WalkDays
 import com.usepocket.geologger.walk.WalkFormat
@@ -27,24 +30,31 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private fun hm(sec: Long): String = SimpleDateFormat("HH:mm", Locale.US).format(Date(sec * 1000))
+internal fun hm(sec: Long): String = SimpleDateFormat("HH:mm", Locale.US).format(Date(sec * 1000))
 
-private fun dayLabel(dayStartSec: Long, todayStartSec: Long): String = when (dayStartSec) {
-    todayStartSec -> "Today"
-    todayStartSec - 86400 -> "Yesterday"
-    else -> SimpleDateFormat("EEE MM/dd", Locale.US).format(Date(dayStartSec * 1000))
-}
+internal fun dayLabel(dayStartSec: Long, todayStartSec: Long = WalkDays.dayStart(System.currentTimeMillis() / 1000)): String =
+    when (dayStartSec) {
+        todayStartSec -> tr("Today", "今日")
+        todayStartSec - 86400 -> tr("Yesterday", "昨日")
+        else -> SimpleDateFormat(if (I18n.ja) "M/d（E）" else "EEE MM/dd", I18n.locale)
+            .format(Date(dayStartSec * 1000))
+    }
 
-private fun ordinal(n: Int): String {
+/** その日の何回目か。「1st walk」「1回目」 */
+internal fun ordinal(n: Int): String {
+    if (I18n.ja) return "${n}回目"
     val suffix = if (n % 100 in 11..13) "th" else when (n % 10) {
         1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th"
     }
     return "$n$suffix walk"
 }
 
+/** walkStatus のうち「歩行の途中」にあたるもの */
+internal fun walkActive(status: String) = status == "walking" || status == "paused" || status == "manual"
+
 /**
  * 歩行アクティビティーの一覧。日ごとに「何回歩いたか」と、1回ずつの距離・時間・速度・歩数。
- * サーバーへは送らない、この端末の中だけの記録。
+ * 行をタップすると詳細（歩幅・推移グラフ・削除）。サーバーへは送らない、この端末の中だけの記録。
  */
 @Composable
 fun WalksScreen(
@@ -56,39 +66,55 @@ fun WalksScreen(
     days: Int,
     onAllow: () -> Unit,
     onStartRecording: () -> Unit,
+    onWalkStart: () -> Unit,
+    onWalkStop: () -> Unit,
+    onOpen: (Long) -> Unit,
 ) {
     val grouped = WalkDays.group(walks)
-    val todayStart = WalkDays.dayStart(System.currentTimeMillis() / 1000)
 
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
-        item { StatusCard(walkStatus, tracking, walkDetect, onAllow, onStartRecording) }
+        item {
+            StatusCard(walkStatus, tracking, walkDetect, onAllow, onStartRecording, onWalkStart, onWalkStop)
+        }
 
         if (grouped.isEmpty()) {
             item {
                 Card {
                     Body(
-                        "No walks yet. A walk is kept once you have walked for at least " +
-                            "${WalkRules.KEEP_MIN_DURATION_MS / 60000} minutes " +
-                            "(${WalkRules.KEEP_MIN_STEPS} steps or more)."
+                        tr(
+                            "No walks yet. A detected walk is kept once you have walked for at least " +
+                                "${WalkRules.KEEP_MIN_DURATION_MS / 60000} minutes " +
+                                "(${WalkRules.KEEP_MIN_STEPS} steps or more). A walk you start with " +
+                                "“Start walk” is always kept.",
+                            "まだ歩行の記録はありません。自動で見つけた歩行は、" +
+                                "${WalkRules.KEEP_MIN_DURATION_MS / 60000} 分以上（${WalkRules.KEEP_MIN_STEPS} 歩以上）" +
+                                "歩くと残ります。「歩行を開始」で始めた歩行は必ず残ります。"
+                        )
                     )
                 }
             }
         }
 
         grouped.forEach { day ->
-            item(key = "d${day.dayStartSec}") { DayHeader(day, dayLabel(day.dayStartSec, todayStart)) }
+            item(key = "d${day.dayStartSec}") { DayHeader(day, dayLabel(day.dayStartSec)) }
             items(day.walks, key = { "w${it.id}" }) { w ->
-                WalkRow(day.walks.indexOf(w) + 1, w)
+                WalkRow(day.walks.indexOf(w) + 1, w, onClick = { onOpen(w.id) })
                 HorizontalDivider(color = Color(0xFF1F2328))
             }
         }
 
         item {
             Note(
-                "Showing the last $days days. Walks stay on this phone and are never uploaded; the " +
-                    "points sent to the server are the same as without walk detection. Distance comes " +
-                    "from the GPS fixes taken while walking; a “~” means GPS was unavailable (indoors, " +
-                    "underground) and the distance was estimated from your steps."
+                tr(
+                    "Showing the last $days days. Tap a walk for its stride, charts, or to delete it. " +
+                        "Walks stay on this phone and are never uploaded; the points sent to the server " +
+                        "are the same as without walk detection. A “~” distance means GPS was unavailable " +
+                        "(indoors, underground) and it was estimated from your steps.",
+                    "直近 $days 日分を表示しています。行をタップすると歩幅・グラフの表示や削除ができます。" +
+                        "歩行の記録はこの端末の中だけにあり、サーバーへは送りません（サーバーへ送る点は、" +
+                        "歩行の検知が無いときと同じです）。距離の「~」は GPS が取れず（屋内・地下など）、" +
+                        "歩数から見積もったことを表します。"
+                )
             )
         }
     }
@@ -101,42 +127,74 @@ private fun StatusCard(
     walkDetect: Boolean,
     onAllow: () -> Unit,
     onStartRecording: () -> Unit,
+    onWalkStart: () -> Unit,
+    onWalkStop: () -> Unit,
 ) {
-    val active = walkStatus == "walking"
+    val active = tracking && walkActive(walkStatus)
+    val needPerm = tracking && walkStatus == "no-permission"
     Card(
-        fill = if (active) Hue.goodBg else if (walkStatus == "no-permission") Hue.badBg else Hue.card,
-        edge = if (active) Hue.goodEdge else if (walkStatus == "no-permission") Hue.badEdge else Hue.cardEdge,
+        fill = if (active) Hue.goodBg else if (needPerm) Hue.badBg else Hue.card,
+        edge = if (active) Hue.goodEdge else if (needPerm) Hue.badEdge else Hue.cardEdge,
     ) {
+        val fast = WalkRules.FAST_INTERVAL_MS / 1000
         val (title, body) = when {
-            !walkDetect -> "Walk detection is off" to
-                "Turn on “Detect walks” in Settings to record walks."
-            !tracking -> "Not recording" to
-                "Walks are detected while recording is on."
-            walkStatus == "no-permission" -> "Permission needed" to
-                "Allow “Physical activity” so the app can read the step sensor. Location " +
-                "recording keeps working without it."
-            walkStatus == "no-sensor" -> "No step sensor" to
-                "This phone has no step sensor, so walks cannot be detected."
-            walkStatus == "walking" -> "Walking now" to
-                "A fix is taken every ${WalkRules.FAST_INTERVAL_MS / 1000} s to measure the walk."
-            walkStatus == "paused" -> "Walk paused" to
-                "You have stopped. If you walk on within " +
-                "${(WalkRules.END_AFTER_MS - WalkRules.PAUSE_AFTER_MS) / 60000} minutes it counts as the " +
-                "same walk. Fixes are back to the normal interval."
-            walkStatus == "idle" -> "Waiting for a walk" to
-                "After about ${WalkRules.START_STEPS} steps in a row, fixes speed up to every " +
-                "${WalkRules.FAST_INTERVAL_MS / 1000} s until you stop."
-            else -> "Starting…" to "The step sensor is being switched on."
+            !tracking -> tr("Not recording", "記録していません") to
+                tr("Walks are detected and recorded while recording is on.", "歩行の検知と記録は、位置の記録中に行います。")
+            walkStatus == "manual" -> tr("Walk in progress", "歩行中（手動）") to
+                tr(
+                    "Started by hand: it keeps going, with a fix every $fast s, until you tap “End walk”.",
+                    "手動で始めた歩行です。「歩行を終了」を押すまで、$fast 秒ごとに測位して続きます。"
+                )
+            walkStatus == "walking" -> tr("Walking now", "歩行中") to
+                tr("A fix is taken every $fast s to measure the walk.", "歩行を測るため、$fast 秒ごとに測位しています。")
+            walkStatus == "paused" -> tr("Walk paused", "歩行を一時停止中") to
+                tr(
+                    "You have stopped. If you walk on within " +
+                        "${(WalkRules.END_AFTER_MS - WalkRules.PAUSE_AFTER_MS) / 60000} minutes it counts as the " +
+                        "same walk. Fixes are back to the normal interval.",
+                    "立ち止まっています。${(WalkRules.END_AFTER_MS - WalkRules.PAUSE_AFTER_MS) / 60000} 分以内に" +
+                        "歩き出せば同じ1回として続きます。測位は元の間隔に戻っています。"
+                )
+            !walkDetect -> tr("Automatic detection is off", "自動の検知はオフです") to
+                tr(
+                    "Turn on “Detect walks” in Settings to find walks by themselves, or start one by hand.",
+                    "設定の「歩行を検知する」をオンにすると自動で見つけます。手動で始めることもできます。"
+                )
+            walkStatus == "no-permission" -> tr("Permission needed", "権限が必要です") to
+                tr(
+                    "Allow “Physical activity” so the app can read the step sensor. Without it walks are " +
+                        "not detected and no steps are counted; location recording keeps working.",
+                    "歩数センサーを読むために「身体活動」を許可してください。許可しないと歩行の自動検知と" +
+                        "歩数の記録ができません（位置の記録はそのまま動きます）。"
+                )
+            walkStatus == "no-sensor" -> tr("No step sensor", "歩数センサーがありません") to
+                tr(
+                    "This phone has no step sensor, so walks are not detected. You can still start one by hand.",
+                    "この端末には歩数センサーが無いため、自動では検知できません。手動で始めることはできます。"
+                )
+            walkStatus == "idle" -> tr("Waiting for a walk", "歩行を待っています") to
+                tr(
+                    "After about ${WalkRules.START_STEPS} steps in a row, fixes speed up to every $fast s " +
+                        "until you stop. You can also start a walk by hand.",
+                    "${WalkRules.START_STEPS} 歩ほど続けて歩くと、止まるまで $fast 秒ごとの測位になります。" +
+                        "手動で始めることもできます。"
+                )
+            else -> tr("Starting…", "準備中…") to tr("The step sensor is being switched on.", "歩数センサーを準備しています。")
         }
         Text(title, color = Hue.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Note(body)
-        if (walkDetect && !tracking) {
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-                PrimaryButton("Start recording", Modifier.weight(1f), onClick = onStartRecording)
+
+        Row(
+            Modifier.fillMaxWidth().padding(top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when {
+                !tracking -> PrimaryButton(tr("Start recording", "記録を開始"), Modifier.weight(1f), onClick = onStartRecording)
+                active -> PrimaryButton(tr("End walk", "歩行を終了"), Modifier.weight(1f), danger = true, onClick = onWalkStop)
+                else -> PrimaryButton(tr("Start walk", "歩行を開始"), Modifier.weight(1f), onClick = onWalkStart)
             }
-        } else if (walkStatus == "no-permission") {
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-                PrimaryButton("Allow", Modifier.weight(1f), onClick = onAllow)
+            if (needPerm) {
+                PrimaryButton(tr("Allow", "許可する"), Modifier.weight(1f), plain = true, onClick = onAllow)
             }
         }
     }
@@ -144,45 +202,53 @@ private fun StatusCard(
 
 @Composable
 private fun DayHeader(day: WalkDay, label: String) {
+    val n = day.walks.size
     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
         Text(label, color = Hue.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text(
-            "${day.walks.size} walk" + (if (day.walks.size == 1) "" else "s") +
+            tr("$n walk" + (if (n == 1) "" else "s"), "${n}回") +
                 "  ·  " + Geo.formatDistance(day.totalMeters) +
                 "  ·  " + WalkFormat.duration(day.totalMs) +
-                "  ·  " + "%,d steps".format(day.totalSteps),
+                "  ·  " + tr("%,d steps".format(day.totalSteps), "%,d 歩".format(day.totalSteps)),
             color = Hue.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)
         )
     }
 }
 
 @Composable
-private fun WalkRow(n: Int, w: Walk) {
+private fun WalkRow(n: Int, w: Walk, onClick: () -> Unit) {
     val (meters, estimated) = WalkFormat.distance(w.distM, w.fixes, w.steps)
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(ordinal(n), color = Hue.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(
-                "  ${hm(w.startT)} – " + if (w.done) hm(w.endT) else "now",
+                "  ${hm(w.startT)} – " + if (w.done) hm(w.endT) else tr("now", "現在"),
                 color = Hue.faint, fontSize = 12.sp, modifier = Modifier.weight(1f)
             )
-            if (!w.done) Text("in progress", color = Hue.good, fontSize = 11.sp)
+            if (w.manual) Text(tr("manual  ", "手動  "), color = Hue.faint, fontSize = 11.sp)
+            if (!w.done) Text(tr("in progress", "記録中"), color = Hue.good, fontSize = 11.sp)
+            Text("  ›", color = Hue.faint, fontSize = 16.sp)
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Figure((if (estimated) "~" else "") + Geo.formatDistance(meters), "distance")
-            Figure(WalkFormat.duration(w.durationMs), "time")
-            Figure(WalkFormat.speed(meters, w.durationMs), "avg speed")
-            Figure("%,d".format(w.steps), "steps")
+            Figure((if (estimated) "~" else "") + Geo.formatDistance(meters), tr("distance", "距離"))
+            Figure(WalkFormat.duration(w.durationMs), tr("time", "時間"))
+            Figure(WalkFormat.speed(meters, w.durationMs), tr("avg speed", "平均速度"))
+            Figure("%,d".format(w.steps), tr("steps", "歩数"))
         }
     }
 }
 
 @Composable
-private fun Figure(value: String, label: String) {
-    Column {
+internal fun Figure(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
         Text(value, color = Hue.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text(label, color = Hue.faint, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
     }

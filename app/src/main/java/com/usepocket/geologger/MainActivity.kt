@@ -68,6 +68,11 @@ import com.usepocket.geologger.ui.LogScreen
 import com.usepocket.geologger.ui.MapScreen
 import com.usepocket.geologger.ui.SettingsScreen
 import com.usepocket.geologger.ui.WalksScreen
+import com.usepocket.geologger.ui.WalkDetailScreen
+import com.usepocket.geologger.i18n.I18n
+import com.usepocket.geologger.i18n.tr
+import com.usepocket.geologger.walk.WalkSample
+import androidx.activity.compose.BackHandler
 import com.usepocket.geologger.walk.StepSource
 import com.usepocket.geologger.walk.WalkDays
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +110,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) LocationService.reconfigure(this)
-        else toast("Without “Physical activity” access, walks are not detected. Location recording is unaffected.")
+        else toast(tr(
+            "Without “Physical activity” access, walks are not detected. Location recording is unaffected.",
+            "「身体活動」を許可しないと歩行を検知できません。位置の記録には影響しません。"
+        ))
         onPointRecorded?.invoke()
     }
 
@@ -117,7 +125,7 @@ class MainActivity : ComponentActivity() {
         val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (!granted) {
-            toast("Location permission was denied.")
+            toast(tr("Location permission was denied.", "位置情報の権限が許可されませんでした。"))
             return@registerForActivityResult
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
@@ -134,7 +142,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (!granted) {
-            toast("Recording will stop when the screen goes off. Choose “Allow all the time” to log in the background.")
+            toast(tr(
+                "Recording will stop when the screen goes off. Choose “Allow all the time” to log in the background.",
+                "このままでは画面が消えると記録が止まります。裏で記録するには「常に許可」を選んでください。"
+            ))
         }
         beginTracking()
     }
@@ -151,6 +162,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        I18n.mode = Prefs.load(this).lang
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -219,6 +231,10 @@ class MainActivity : ComponentActivity() {
         // 歩行
         var walks by remember { mutableStateOf(emptyList<Walk>()) }
         var walkStatus by remember { mutableStateOf(LocationService.walkStatus) }
+        // 詳細を開いている歩行
+        var walkDetail by remember { mutableStateOf<Long?>(null) }
+        var detailWalk by remember { mutableStateOf<Walk?>(null) }
+        var detailSamples by remember { mutableStateOf(emptyList<WalkSample>()) }
 
         // 地図
         var mapRange by remember { mutableStateOf("today") }
@@ -278,6 +294,17 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(reload) { refresh() }
         LaunchedEffect(reload, mapRange) { refreshMap() }
+        // 歩行の詳細（歩行中なら、届くたびに途中経過を読み直す）
+        LaunchedEffect(reload, walkDetail) {
+            val id = walkDetail
+            if (id == null) {
+                detailWalk = null; detailSamples = emptyList()
+            } else {
+                val (w, smp) = withContext(Dispatchers.IO) { db.walkGet(id) to db.walkSamples(id) }
+                if (w == null) walkDetail = null
+                detailWalk = w; detailSamples = smp
+            }
+        }
 
         // サービスが点を記録したら表示を更新する
         LaunchedEffect(Unit) {
@@ -290,11 +317,15 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { pendingBackgroundPrompt = false },
                 containerColor = Hue.card,
-                title = { Text("Allow location all the time", color = Hue.text) },
+                title = { Text(tr("Allow location all the time", "位置情報を「常に許可」に"), color = Hue.text) },
                 text = {
                     Text(
-                        "Android asks for background access separately. On the next screen choose " +
-                            "“Allow all the time”, otherwise recording stops when the screen goes off.",
+                        tr(
+                            "Android asks for background access separately. On the next screen choose " +
+                                "“Allow all the time”, otherwise recording stops when the screen goes off.",
+                            "裏での位置情報は別に許可が必要です。次の画面で「常に許可」を選んでください。" +
+                                "選ばないと、画面が消えたときに記録が止まります。"
+                        ),
                         color = Hue.dim, fontSize = 13.sp
                     )
                 },
@@ -302,14 +333,14 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = {
                         pendingBackgroundPrompt = false
                         requestBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                    }) { Text("Continue", color = Hue.pick) }
+                    }) { Text(tr("Continue", "続ける"), color = Hue.pick) }
                 },
                 dismissButton = {
                     TextButton(onClick = {
                         pendingBackgroundPrompt = false
                         beginTracking()
                         reload++
-                    }) { Text("Skip", color = Hue.faint) }
+                    }) { Text(tr("Skip", "あとで"), color = Hue.faint) }
                 }
             )
         }
@@ -322,11 +353,11 @@ class MainActivity : ComponentActivity() {
                 text = { Text(body, color = Hue.dim, fontSize = 13.sp) },
                 confirmButton = {
                     TextButton(onClick = { confirm = null; action() }) {
-                        Text("OK", color = Hue.bad)
+                        Text(tr("OK", "実行"), color = Hue.bad)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirm = null }) { Text("Cancel", color = Hue.faint) }
+                    TextButton(onClick = { confirm = null }) { Text(tr("Cancel", "キャンセル"), color = Hue.faint) }
                 }
             )
         }
@@ -338,12 +369,12 @@ class MainActivity : ComponentActivity() {
                     HorizontalDivider(color = Color(0xFF22262B))
                     Row(Modifier.fillMaxWidth().background(Color(0xFF121417))) {
                         listOf(
-                            "log" to "Log", "walks" to "Walks", "map" to "Map",
-                            "export" to "Export", "settings" to "Settings"
+                            "log" to tr("Log", "記録"), "walks" to tr("Walks", "歩行"), "map" to tr("Map", "地図"),
+                            "export" to tr("Export", "書き出し"), "settings" to tr("Settings", "設定")
                         ).forEach { (key, label) ->
                             val on = tab == key
                             Column(
-                                Modifier.weight(1f).clickable { tab = key }.padding(vertical = 10.dp),
+                                Modifier.weight(1f).clickable { tab = key; walkDetail = null }.padding(vertical = 10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Box(
@@ -416,27 +447,64 @@ class MainActivity : ComponentActivity() {
                                 reload++
                                 when {
                                     r.skipped == "no credentials" ->
-                                        toast("Enter the server ID and password in Settings first.")
-                                    r.error != null -> toast("Upload failed: ${r.error}")
-                                    r.sentCount == 0 -> toast("Every point has already been sent.")
-                                    else -> toast("Uploaded ${r.sentCount} point(s).")
+                                        toast(tr("Enter the server ID and password in Settings first.", "先に設定でサーバーの ID とパスワードを入れてください。"))
+                                    r.error != null -> toast(tr("Upload failed: ${r.error}", "送信に失敗しました: ${r.error}"))
+                                    r.sentCount == 0 -> toast(tr("Every point has already been sent.", "すべて送信済みです。"))
+                                    else -> toast(tr("Uploaded ${r.sentCount} point(s).", "${r.sentCount} 点を送信しました。"))
                                 }
                             }
                         }
                     )
 
-                    "walks" -> WalksScreen(
-                        walks = walks,
-                        walkStatus = walkStatus,
-                        tracking = tracking && serviceAlive,
-                        walkDetect = settings.walkDetect,
-                        days = WALK_DAYS,
-                        onAllow = { askActivity() },
-                        onStartRecording = {
-                            askPermissionsThenStart()
-                            reload++
+                    "walks" -> {
+                        val openId = walkDetail
+                        val w = detailWalk
+                        if (openId != null && w != null && w.id == openId) {
+                            BackHandler { walkDetail = null }
+                            val sameDay = walks.filter { WalkDays.dayStart(it.startT) == WalkDays.dayStart(w.startT) }
+                                .sortedBy { it.startT }
+                            WalkDetailScreen(
+                                walk = w,
+                                number = (sameDay.indexOfFirst { it.id == w.id } + 1).coerceAtLeast(1),
+                                samples = detailSamples,
+                                onBack = { walkDetail = null },
+                                onDelete = {
+                                    lifecycleScope.launch {
+                                        withContext(Dispatchers.IO) { db.walkDelete(w.id) }
+                                        walkDetail = null
+                                        toast(tr("Walk deleted.", "歩行を削除しました。"))
+                                        reload++
+                                    }
+                                },
+                                onEnd = {
+                                    LocationService.walkStop(this@MainActivity)
+                                    reload++
+                                }
+                            )
+                        } else {
+                            WalksScreen(
+                                walks = walks,
+                                walkStatus = walkStatus,
+                                tracking = tracking && serviceAlive,
+                                walkDetect = settings.walkDetect,
+                                days = WALK_DAYS,
+                                onAllow = { askActivity() },
+                                onStartRecording = {
+                                    askPermissionsThenStart()
+                                    reload++
+                                },
+                                onWalkStart = {
+                                    LocationService.walkStart(this@MainActivity)
+                                    reload++
+                                },
+                                onWalkStop = {
+                                    LocationService.walkStop(this@MainActivity)
+                                    reload++
+                                },
+                                onOpen = { walkDetail = it },
+                            )
                         }
-                    )
+                    }
 
                     "map" -> MapScreen(
                         points = mapPoints, rangeKey = mapRange, truncated = mapTruncated,
@@ -462,17 +530,17 @@ class MainActivity : ComponentActivity() {
                                 exporting = false; progress = null
                                 res.onSuccess { r ->
                                     if (!r.ok || r.file == null) {
-                                        toast(r.message ?: "Nothing to export")
+                                        toast(r.message ?: tr("Nothing to export", "書き出す点がありません"))
                                     } else {
-                                        lastExport = "${r.file.name}\n%,d points  ·  %,d KB".format(r.count, r.bytes / 1024)
+                                        lastExport = "${r.file.name}\n" + tr("%,d points", "%,d 点").format(r.count) + "  ·  %,d KB".format(r.bytes / 1024)
                                         startActivity(
                                             Intent.createChooser(
                                                 Exporter.shareIntent(this@MainActivity, r.file, Formats.byKey(formatKey).mime),
-                                                "Export ${r.count} points"
+                                                tr("Export ${r.count} points", "${r.count} 点を書き出し")
                                             )
                                         )
                                     }
-                                }.onFailure { toast("Export failed: ${it.message}") }
+                                }.onFailure { toast(tr("Export failed: ${it.message}", "書き出しに失敗しました: ${it.message}")) }
                             }
                         },
                         onSaveToDownloads = {
@@ -493,12 +561,12 @@ class MainActivity : ComponentActivity() {
                                 }
                                 exporting = false; progress = null
                                 res.onSuccess { (r, where) ->
-                                    if (where == null) toast(r.message ?: "Nothing to export")
+                                    if (where == null) toast(r.message ?: tr("Nothing to export", "書き出す点がありません"))
                                     else {
-                                        lastExport = "$where\n%,d points  ·  %,d KB".format(r.count, r.bytes / 1024)
-                                        toast("Saved to $where")
+                                        lastExport = "$where\n" + tr("%,d points", "%,d 点").format(r.count) + "  ·  %,d KB".format(r.bytes / 1024)
+                                        toast(tr("Saved to $where", "$where に保存しました"))
                                     }
-                                }.onFailure { toast("Save failed: ${it.message}") }
+                                }.onFailure { toast(tr("Save failed: ${it.message}", "保存に失敗しました: ${it.message}")) }
                             }
                         }
                     )
@@ -507,12 +575,16 @@ class MainActivity : ComponentActivity() {
                         s = settings,
                         version = versionLabel,
                         onChange = { next, restart, retry ->
+                            val prev = settings
                             settings = next
                             // 歩行検知を入れたときに権限がまだなら、その場で尋ねる
-                            if (next.walkDetect && !settings.walkDetect) askActivity()
+                            if (next.walkDetect && !prev.walkDetect) askActivity()
+                            // 表示言語はその場で切り替える（通知の文言はサービスに読み直させる）
+                            val langChanged = next.lang != prev.lang
+                            if (langChanged) I18n.mode = next.lang
                             lifecycleScope.launch(Dispatchers.IO) {
                                 Prefs.save(this@MainActivity, next)
-                                if (restart) LocationService.reconfigure(this@MainActivity)
+                                if (restart || langChanged) LocationService.reconfigure(this@MainActivity)
                                 if (retry) {
                                     Uploader.unblock()
                                     runCatching { Uploader.flush(this@MainActivity, manual = true) }
@@ -532,26 +604,34 @@ class MainActivity : ComponentActivity() {
                         onBatterySettings = { openBatterySettings() },
                         onPrune = {
                             confirm = Triple(
-                                "Tidy up storage",
-                                "Delete points older than 30 days that have already been uploaded. " +
-                                    "Anything still queued is kept."
+                                tr("Tidy up storage", "保存データの整理"),
+                                tr(
+                                    "Delete points older than 30 days that have already been uploaded. " +
+                                        "Anything still queued is kept.",
+                                    "送信済みで30日より古い点を削除します。まだ送っていない点は残します。"
+                                )
                             ) {
                                 lifecycleScope.launch {
                                     val n = withContext(Dispatchers.IO) { db.deleteSentOlderThan(30) }
-                                    toast("%,d uploaded points removed.".format(n))
+                                    toast(tr("%,d uploaded points removed.".format(n), "送信済みの点を %,d 件削除しました。".format(n)))
                                     reload++
                                 }
                             }
                         },
                         onDeleteAll = {
                             confirm = Triple(
-                                "Delete every point?",
-                                "This erases all stored locations on this phone, including any that " +
-                                    "have not been uploaded. Points already accepted by the server stay there."
+                                tr("Delete every point?", "すべての点を削除しますか？"),
+                                tr(
+                                    "This erases all stored locations on this phone, including any that " +
+                                        "have not been uploaded. Points already accepted by the server stay there. " +
+                                        "Walk records are kept.",
+                                    "この端末に保存した位置をすべて消します（まだ送っていない点も含みます）。" +
+                                        "サーバーが受け取った点はサーバーに残ります。歩行の記録は消えません。"
+                                )
                             ) {
                                 lifecycleScope.launch {
                                     val n = withContext(Dispatchers.IO) { db.deleteAll() }
-                                    toast("%,d points removed.".format(n))
+                                    toast(tr("%,d points removed.".format(n), "%,d 件の点を削除しました。".format(n)))
                                     reload++
                                 }
                             }
@@ -608,7 +688,7 @@ class MainActivity : ComponentActivity() {
         if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
             !lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
         ) {
-            toast("Turn on location in Android settings first.")
+            toast(tr("Turn on location in Android settings first.", "先に Android の設定で位置情報をオンにしてください。"))
             startActivity(Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS))
             return
         }
@@ -638,7 +718,7 @@ class MainActivity : ComponentActivity() {
             .maxByOrNull { it.time }
 
         if (last == null) {
-            toast("No fix available yet. Start recording and give it a moment.")
+            toast(tr("No fix available yet. Start recording and give it a moment.", "まだ位置が取れていません。記録を開始して少し待ってください。"))
             return
         }
         val s = Prefs.load(this)
@@ -649,8 +729,12 @@ class MainActivity : ComponentActivity() {
             if (!store) {
                 withContext(Dispatchers.Main) {
                     toast(
-                        "Still within ${moved?.toInt() ?: 0} m of the last point, so nothing was stored. " +
-                            "The minimum movement can be changed in Settings."
+                        tr(
+                            "Still within ${moved?.toInt() ?: 0} m of the last point, so nothing was stored. " +
+                                "The minimum movement can be changed in Settings.",
+                            "前の点から ${moved?.toInt() ?: 0} m 以内なので記録しませんでした。" +
+                                "記録する移動距離は設定で変えられます。"
+                        )
                     )
                 }
                 return@withContext
@@ -669,7 +753,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openUrl(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            .onFailure { toast("Could not open $url") }
+            .onFailure { toast(tr("Could not open $url", "$url を開けませんでした")) }
     }
 
     @SuppressLint("BatteryLife")
@@ -683,7 +767,7 @@ class MainActivity : ComponentActivity() {
             )
         }.onFailure {
             runCatching { startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                .onFailure { toast("Could not open the battery settings.") }
+                .onFailure { toast(tr("Could not open the battery settings.", "電池の設定を開けませんでした。")) }
         }
     }
 

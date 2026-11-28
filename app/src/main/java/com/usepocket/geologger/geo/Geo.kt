@@ -1,5 +1,6 @@
 package com.usepocket.geologger.geo
 
+import com.usepocket.geologger.i18n.tr
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.asin
@@ -65,14 +66,15 @@ object Geo {
 
     /** 「3 min ago」「2 h ago」。送信状況の表示に使う。 */
     fun formatAgo(sec: Long?, nowSec: Long = System.currentTimeMillis() / 1000): String {
-        if (sec == null || sec <= 0) return "never"
+        if (sec == null || sec <= 0) return tr("never", "まだなし")
         val elapsed = nowSec - sec
         // 四捨五入だと 30 秒が「1 min ago」になるので、1分未満は切り上げない
-        if (elapsed < 60) return "just now"
+        if (elapsed < 60) return tr("just now", "たった今")
         val mins = (elapsed / 60.0).roundToLong()
-        if (mins < 60) return "$mins min ago"
+        if (mins < 60) return tr("$mins min ago", "$mins 分前")
         val hours = (mins / 60.0).roundToLong()
-        if (hours < 48) return "$hours h ago"
-        return "${(hours / 24.0).roundToLong()} days ago"
+        if (hours < 48) return tr("$hours h ago", "$hours 時間前")
+        val days = (hours / 24.0).roundToLong()
+        return tr("$days days ago", "$days 日前")
     }
 }
