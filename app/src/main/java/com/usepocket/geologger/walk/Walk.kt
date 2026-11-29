@@ -30,6 +30,18 @@ object WalkRules {
     const val KEEP_MIN_DURATION_MS = 120_000L
     const val KEEP_MIN_STEPS = 150
 
+    /**
+     * 自動で見つけた歩行が「歩き・走り」らしいかの基準（1.4〜）。外れたものは残さない。
+     * 速度とピッチは立ち止まっていた時間を除いて測る（信号待ちで平均が下がらないように）。
+     * GPS がほとんど取れなかった歩行は距離が見積もりなので、ピッチだけで判断する。
+     * 手で始めた・終えた歩行には当てない。
+     */
+    const val QUALITY_MIN_SPEED_KMH = 3.0
+    const val QUALITY_MAX_SPEED_KMH = 20.0
+    const val QUALITY_MIN_STRIDE_M = 0.30
+    const val QUALITY_MAX_STRIDE_M = 2.0
+    const val QUALITY_MIN_CADENCE = 60.0
+
     /** 歩行中の測位間隔 */
     const val FAST_INTERVAL_MS = 5_000L
 
@@ -72,8 +84,13 @@ sealed interface WalkEvent {
         val endMs: Long,
         val steps: Int,
         val manual: Boolean = false,
+        /** 途中で立ち止まっていた（一時停止していた）時間の合計 */
+        val pausedMs: Long = 0,
     ) : WalkEvent {
         val durationMs: Long get() = endMs - startMs
+
+        /** 実際に歩いていた時間 */
+        val activeMs: Long get() = (durationMs - pausedMs).coerceAtLeast(1)
 
         /** 記録に残すほどの歩行だったか。手で始めた・終えたものは必ず残す */
         val worthKeeping: Boolean
@@ -101,6 +118,10 @@ class WalkDetector {
 
     /** 現在のアクティビティーの歩数 */
     var steps: Int = 0
+        private set
+
+    /** 現在のアクティビティーで立ち止まっていた時間の合計 */
+    var pausedMs: Long = 0
         private set
 
     /** 手動で始めた（または手動に切り替えた）歩行。自動では止まらない */
@@ -140,9 +161,12 @@ class WalkDetector {
                     if (state == WalkState.IDLE) {
                         startMs = window.first().first
                         steps = windowSteps
+                        pausedMs = 0
                         out += WalkEvent.Started(startMs)
                     } else {
                         steps += windowSteps
+                        // 最後に歩いた1歩から、また歩き出した1歩目までが立ち止まっていた時間
+                        pausedMs += (window.first().first - lastStepMs).coerceAtLeast(0)
                         out += WalkEvent.Resumed
                     }
                     state = WalkState.WALKING
@@ -177,11 +201,12 @@ class WalkDetector {
         val out = ArrayList<WalkEvent>(1)
         when (state) {
             WalkState.IDLE -> {
-                startMs = nowMs; lastStepMs = nowMs; steps = 0
+                startMs = nowMs; lastStepMs = nowMs; steps = 0; pausedMs = 0
                 state = WalkState.WALKING
                 out += WalkEvent.Started(nowMs)
             }
             WalkState.PAUSED -> {
+                pausedMs += (nowMs - lastStepMs).coerceAtLeast(0)
                 state = WalkState.WALKING
                 out += WalkEvent.Resumed
             }
@@ -207,10 +232,10 @@ class WalkDetector {
         if (state == WalkState.IDLE) null else close(currentEndMs(nowMs))
 
     private fun close(endMs: Long): WalkEvent.Ended {
-        val e = WalkEvent.Ended(startMs, endMs, steps, manual)
+        val e = WalkEvent.Ended(startMs, endMs, steps, manual, pausedMs)
         closedAtMs = maxOf(lastStepMs, endMs)
         state = WalkState.IDLE
-        startMs = 0; lastStepMs = 0; steps = 0
+        startMs = 0; lastStepMs = 0; steps = 0; pausedMs = 0
         manual = false
         clearWindow()
         return e
@@ -344,4 +369,37 @@ object WalkDays {
         walks.groupBy { dayStart(it.startT, zone) }
             .map { (day, list) -> WalkDay(day, list.sortedBy { it.startT }) }
             .sortedByDescending { it.dayStartSec }
+}
+
+/**
+ * 自動で見つけた歩行が、歩き・走りとして筋が通っているか（1.4〜）。
+ * 乗り物の揺れ、手に持って振った、家の中をうろうろした、などを残さないため。
+ */
+object WalkQuality {
+    enum class Reason { TOO_SLOW, TOO_FAST, STRIDE_SHORT, STRIDE_LONG, LOW_CADENCE }
+
+    /**
+     * 外れていればその理由、問題なければ null。
+     * @param activeMs 立ち止まっていた時間を除いた歩行時間
+     */
+    fun check(distM: Double, fixes: Int, steps: Int, activeMs: Long): Reason? {
+        val min = activeMs / 60_000.0
+        if (min <= 0) return Reason.LOW_CADENCE
+        if (steps / min < WalkRules.QUALITY_MIN_CADENCE) return Reason.LOW_CADENCE
+        // GPS がほとんど無い歩行は距離が歩数からの見積もりなので、速度・歩幅では判断しない
+        if (fixes < 3) return null
+        val kmh = distM / (activeMs / 1000.0) * 3.6
+        if (kmh < WalkRules.QUALITY_MIN_SPEED_KMH) return Reason.TOO_SLOW
+        if (kmh > WalkRules.QUALITY_MAX_SPEED_KMH) return Reason.TOO_FAST
+        if (steps > 0) {
+            val stride = distM / steps
+            if (stride < WalkRules.QUALITY_MIN_STRIDE_M) return Reason.STRIDE_SHORT
+            if (stride > WalkRules.QUALITY_MAX_STRIDE_M) return Reason.STRIDE_LONG
+        }
+        return null
+    }
+
+    /** 保存済みの記録に当てる（立ち止まりの時間は残していないので、全体の時間で測る） */
+    fun check(w: com.usepocket.geologger.data.Walk): Reason? =
+        if (w.manual) null else check(w.distM, w.fixes, w.steps, w.durationMs)
 }

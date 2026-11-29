@@ -38,6 +38,7 @@ import com.usepocket.geologger.walk.WalkDetector
 import com.usepocket.geologger.walk.WalkDistance
 import com.usepocket.geologger.walk.WalkEvent
 import com.usepocket.geologger.walk.WalkFormat
+import com.usepocket.geologger.walk.WalkQuality
 import com.usepocket.geologger.walk.WalkRules
 import com.usepocket.geologger.walk.WalkState
 import java.util.concurrent.Executors
@@ -476,13 +477,16 @@ class LocationService : Service(), LocationListener {
                     setFast(false)
                 }
                 is WalkEvent.Ended -> {
-                    val keep = e.worthKeeping
                     val startT = e.startMs / 1000
                     val endT = e.endMs / 1000
                     val st = e.steps
                     val dist = walkDist.meters
                     val fixes = walkDist.fixes
                     val manual = e.manual
+                    // 自動の歩行は、速度・歩幅・ピッチが歩き・走りらしくなければ残さない
+                    val reason = if (manual) null else WalkQuality.check(dist, fixes, st, e.activeMs)
+                    val keep = e.worthKeeping && reason == null
+                    if (reason != null) Log.i(TAG, "歩行を除外 reason=$reason")
                     worker.execute {
                         runCatching {
                             val db = PointDb.get(this)

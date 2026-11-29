@@ -9,9 +9,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -69,12 +75,38 @@ fun WalksScreen(
     onWalkStart: () -> Unit,
     onWalkStop: () -> Unit,
     onOpen: (Long) -> Unit,
+    /** 基準（WalkQuality）に合わない、1.3 までに残った自動の歩行の数 */
+    unfitCount: Int = 0,
+    onRemoveUnfit: () -> Unit = {},
 ) {
     val grouped = WalkDays.group(walks)
+    var confirmUnfit by remember { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
         item {
             StatusCard(walkStatus, tracking, walkDetect, onAllow, onStartRecording, onWalkStart, onWalkStop)
+        }
+
+        if (unfitCount > 0) {
+            item {
+                Card {
+                    Text(
+                        tr("$unfitCount walk" + (if (unfitCount == 1) "" else "s") + " that don't look like walking",
+                            "歩行らしくない記録が $unfitCount 件あります"),
+                        color = Hue.text, fontSize = 15.sp, fontWeight = FontWeight.Bold
+                    )
+                    Note(qualityText() + tr(
+                        " These were kept by an earlier version. Walks you started or ended by hand are not counted.",
+                        "以前の版で残ったものです。手動で始めた・終えた歩行は数えていません。"
+                    ))
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        PrimaryButton(
+                            tr("Remove them", "まとめて削除"), Modifier.weight(1f), danger = true,
+                            onClick = { confirmUnfit = true }
+                        )
+                    }
+                }
+            }
         }
 
         if (grouped.isEmpty()) {
@@ -84,11 +116,11 @@ fun WalksScreen(
                         tr(
                             "No walks yet. A detected walk is kept once you have walked for at least " +
                                 "${WalkRules.KEEP_MIN_DURATION_MS / 60000} minutes " +
-                                "(${WalkRules.KEEP_MIN_STEPS} steps or more). A walk you start with " +
-                                "“Start walk” is always kept.",
+                                "(${WalkRules.KEEP_MIN_STEPS} steps or more) at a walking or running pace. " +
+                                "A walk you start with “Start walk” is always kept.",
                             "まだ歩行の記録はありません。自動で見つけた歩行は、" +
                                 "${WalkRules.KEEP_MIN_DURATION_MS / 60000} 分以上（${WalkRules.KEEP_MIN_STEPS} 歩以上）" +
-                                "歩くと残ります。「歩行を開始」で始めた歩行は必ず残ります。"
+                                "歩き・走りらしい速さで歩くと残ります。「歩行を開始」で始めた歩行は必ず残ります。"
                         )
                     )
                 }
@@ -107,10 +139,13 @@ fun WalksScreen(
             Note(
                 tr(
                     "Showing the last $days days. Tap a walk for its stride, charts, or to delete it. " +
+                        "Automatically detected walks are only kept when they look like walking or running: " +
+                        qualityText() + " " +
                         "Walks stay on this phone and are never uploaded; the points sent to the server " +
                         "are the same as without walk detection. A “~” distance means GPS was unavailable " +
                         "(indoors, underground) and it was estimated from your steps.",
                     "直近 $days 日分を表示しています。行をタップすると歩幅・グラフの表示や削除ができます。" +
+                        "自動で見つけた歩行は、歩き・走りらしいものだけを残します。" + qualityText() +
                         "歩行の記録はこの端末の中だけにあり、サーバーへは送りません（サーバーへ送る点は、" +
                         "歩行の検知が無いときと同じです）。距離の「~」は GPS が取れず（屋内・地下など）、" +
                         "歩数から見積もったことを表します。"
@@ -118,6 +153,45 @@ fun WalksScreen(
             )
         }
     }
+
+    if (confirmUnfit) {
+        AlertDialog(
+            onDismissRequest = { confirmUnfit = false },
+            title = { Text(tr("Remove $unfitCount walks?", "$unfitCount 件を削除しますか？")) },
+            text = {
+                Text(tr(
+                    "Automatically detected walks that don't meet the criteria above will be deleted. " +
+                        "Stored location points are not touched. This cannot be undone.",
+                    "上の基準に合わない、自動で見つけた歩行の記録を削除します。記録した位置の点は残ります。元に戻せません。"
+                ))
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmUnfit = false; onRemoveUnfit() }) {
+                    Text(tr("Delete", "削除"), color = Hue.bad)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnfit = false }) { Text(tr("Cancel", "キャンセル")) }
+            },
+            containerColor = Hue.card,
+            titleContentColor = Hue.text,
+            textContentColor = Hue.dim,
+        )
+    }
+}
+
+/** 基準の説明（数値は WalkRules から） */
+internal fun qualityText(): String {
+    val r = WalkRules
+    return tr(
+        "Left out: an average speed under ${r.QUALITY_MIN_SPEED_KMH.toInt()} km/h or over " +
+            "${r.QUALITY_MAX_SPEED_KMH.toInt()} km/h, a stride under ${(r.QUALITY_MIN_STRIDE_M * 100).toInt()} cm " +
+            "or over ${r.QUALITY_MAX_STRIDE_M.toInt()} m, or fewer than ${r.QUALITY_MIN_CADENCE.toInt()} steps a " +
+            "minute (time spent standing still is not counted).",
+        "除外するのは、平均速度が ${r.QUALITY_MIN_SPEED_KMH.toInt()} km/h 未満か ${r.QUALITY_MAX_SPEED_KMH.toInt()} km/h 超、" +
+            "歩幅が ${(r.QUALITY_MIN_STRIDE_M * 100).toInt()} cm 未満か ${r.QUALITY_MAX_STRIDE_M.toInt()} m 超、" +
+            "1分の歩数が ${r.QUALITY_MIN_CADENCE.toInt()} 歩未満のものです（立ち止まっていた時間は除いて測ります）。"
+    )
 }
 
 @Composable

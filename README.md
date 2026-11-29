@@ -27,7 +27,7 @@ Gradle はラッパーが用意します。
 ```bash
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
-./gradlew testDebugUnitTest     # 単体テスト 48 件
+./gradlew testDebugUnitTest     # 単体テスト 53 件
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/
 ./gradlew assembleRelease       # 署名設定があれば署名済みで出る
 ./gradlew lintRelease           # app/build/reports/lint-results-release.html
@@ -183,6 +183,15 @@ Activity Recognition API（Play 開発者サービス）は使いません。And
 - **表示言語**: `i18n/I18n.kt`。文言は呼ぶ場所で `tr("English", "日本語")` と並べて書きます。
   `I18n.mode` は Compose の状態なので、切り替えるとその場で描き直されます。通知の文言も同じ関数
 
+### 1.4 で足したもの
+
+- **歩き・走りらしくない歩行を残さない**（`WalkQuality`、数値は `WalkRules.QUALITY_*`）。
+  自動で見つけた歩行のうち、平均速度 3km/h 未満か 20km/h 超、歩幅 30cm 未満か 2m 超、
+  ピッチ 60歩/分 未満のものは終了時に捨てます。速度とピッチは一時停止していた時間を除いて測ります
+  （`WalkEvent.Ended.activeMs`）。GPS がほとんど無い歩行はピッチだけで判断します。手動の歩行には当てません
+- 1.3 までに残った、基準に合わない自動の歩行は、歩行タブに件数と「まとめて削除」を出します
+  （保存済みの記録には一時停止の時間が無いので、全体の時間で判定します）
+
 DB は版 2 で `walks` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
 （`points` には手を付けていません）。
 
@@ -205,7 +214,7 @@ app/src/main/java/com/usepocket/geologger/
   export/Formats.kt          CSV / GPX / GeoJSON の整形    ← 単体テスト対象
   export/Exporter.kt         書き出し・共有・ダウンロード保存
   ui/                        Compose の画面（Log / Walks / Map / Export / Settings）
-app/src/test/                単体テスト 48 件
+app/src/test/                単体テスト 53 件
 docs/                        配布ページ一式（そのままサーバーへ上げる）
 tools/make_icons.py          アイコン生成
 ```

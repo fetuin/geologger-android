@@ -328,6 +328,32 @@ class PointDb private constructor(context: Context) :
         db.execSQL("DELETE FROM walk_samples WHERE walk_id NOT IN (SELECT id FROM walks)")
     }
 
+    /** 終わった自動の歩行すべて（基準に合わない古い記録の掃除用） */
+    fun walksAutoDone(): List<Walk> =
+        readableDatabase.rawQuery(
+            "SELECT $WALK_COLS FROM walks WHERE done = 1 AND manual = 0", null
+        ).use { c ->
+            val out = ArrayList<Walk>(c.count)
+            while (c.moveToNext()) out += readWalk(c)
+            out
+        }
+
+    /** まとめて消す（途中経過ごと） */
+    fun walkDeleteAll(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (id in ids) {
+                db.delete("walk_samples", "walk_id = ?", arrayOf(id.toString()))
+                db.delete("walks", "id = ?", arrayOf(id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** 指定時刻以降に始まった歩行。新しい順 */
     fun walksSince(sinceSec: Long, limit: Int = 500): List<Walk> =
         readableDatabase.rawQuery(

@@ -72,6 +72,7 @@ import com.usepocket.geologger.ui.WalkDetailScreen
 import com.usepocket.geologger.i18n.I18n
 import com.usepocket.geologger.i18n.tr
 import com.usepocket.geologger.walk.WalkSample
+import com.usepocket.geologger.walk.WalkQuality
 import androidx.activity.compose.BackHandler
 import com.usepocket.geologger.walk.StepSource
 import com.usepocket.geologger.walk.WalkDays
@@ -231,6 +232,8 @@ class MainActivity : ComponentActivity() {
         // 歩行
         var walks by remember { mutableStateOf(emptyList<Walk>()) }
         var walkStatus by remember { mutableStateOf(LocationService.walkStatus) }
+        // 1.3 までに残った、基準に合わない自動の歩行
+        var unfitIds by remember { mutableStateOf(emptyList<Long>()) }
         // 詳細を開いている歩行
         var walkDetail by remember { mutableStateOf<Long?>(null) }
         var detailWalk by remember { mutableStateOf<Walk?>(null) }
@@ -261,9 +264,11 @@ class MainActivity : ComponentActivity() {
             val cnt = ExportRange.entries.associateWith { Exporter.count(this@MainActivity, it) }
             val now = System.currentTimeMillis() / 1000
             val ws = db.walksSince(WalkDays.dayStart(now) - (WALK_DAYS - 1) * 86400L)
+            val unfit = db.walksAutoDone().filter { WalkQuality.check(it) != null }.map { it.id }
             withContext(Dispatchers.Main) {
                 stats = st; status = us; points = pts; counts = cnt
                 walks = ws
+                unfitIds = unfit
                 walkStatus = if (LocationService.isRunning) LocationService.walkStatus else "off"
                 settings = Prefs.load(this@MainActivity)
                 tracking = Prefs.isTracking(this@MainActivity)
@@ -502,6 +507,15 @@ class MainActivity : ComponentActivity() {
                                     reload++
                                 },
                                 onOpen = { walkDetail = it },
+                                unfitCount = unfitIds.size,
+                                onRemoveUnfit = {
+                                    val ids = unfitIds
+                                    lifecycleScope.launch {
+                                        withContext(Dispatchers.IO) { db.walkDeleteAll(ids) }
+                                        toast(tr("${ids.size} walks deleted.", "${ids.size} 件の歩行を削除しました。"))
+                                        reload++
+                                    }
+                                },
                             )
                         }
                     }
