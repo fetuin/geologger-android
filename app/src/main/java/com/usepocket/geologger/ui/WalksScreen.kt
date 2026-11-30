@@ -32,6 +32,7 @@ import com.usepocket.geologger.walk.WalkDay
 import com.usepocket.geologger.walk.WalkDays
 import com.usepocket.geologger.walk.WalkFormat
 import com.usepocket.geologger.walk.WalkRules
+import com.usepocket.geologger.walk.WalkCriteria
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,6 +79,10 @@ fun WalksScreen(
     /** 基準（WalkQuality）に合わない、1.3 までに残った自動の歩行の数 */
     unfitCount: Int = 0,
     onRemoveUnfit: () -> Unit = {},
+    criteria: WalkCriteria = WalkCriteria.DEFAULT,
+    /** 推移を比べられる歩行があるか */
+    canCompare: Boolean = false,
+    onCompare: () -> Unit = {},
 ) {
     val grouped = WalkDays.group(walks)
     var confirmUnfit by remember { mutableStateOf(false) }
@@ -85,6 +90,17 @@ fun WalksScreen(
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
         item {
             StatusCard(walkStatus, tracking, walkDetect, onAllow, onStartRecording, onWalkStart, onWalkStop)
+        }
+
+        if (canCompare) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                    PrimaryButton(
+                        tr("Compare recent walks ›", "最近の歩行を比べる ›"), Modifier.weight(1f), plain = true,
+                        onClick = onCompare
+                    )
+                }
+            }
         }
 
         if (unfitCount > 0) {
@@ -95,9 +111,10 @@ fun WalksScreen(
                             "歩行らしくない記録が $unfitCount 件あります"),
                         color = Hue.text, fontSize = 15.sp, fontWeight = FontWeight.Bold
                     )
-                    Note(qualityText() + tr(
-                        " These were kept by an earlier version. Walks you started or ended by hand are not counted.",
-                        "以前の版で残ったものです。手動で始めた・終えた歩行は数えていません。"
+                    Note(qualityText(criteria) + tr(
+                        " These were kept by an earlier version or under looser criteria. Walks you started or " +
+                            "ended by hand are not counted.",
+                        "以前の版や、ゆるい条件のときに残ったものです。手動で始めた・終えた歩行は数えていません。"
                     ))
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                         PrimaryButton(
@@ -114,13 +131,11 @@ fun WalksScreen(
                 Card {
                     Body(
                         tr(
-                            "No walks yet. A detected walk is kept once you have walked for at least " +
-                                "${WalkRules.KEEP_MIN_DURATION_MS / 60000} minutes " +
-                                "(${WalkRules.KEEP_MIN_STEPS} steps or more) at a walking or running pace. " +
+                            "No walks yet. A detected walk is kept when it meets the walk criteria in " +
+                                "Settings (by default at least 500 m and 5 minutes at a walking or running pace). " +
                                 "A walk you start with “Start walk” is always kept.",
-                            "まだ歩行の記録はありません。自動で見つけた歩行は、" +
-                                "${WalkRules.KEEP_MIN_DURATION_MS / 60000} 分以上（${WalkRules.KEEP_MIN_STEPS} 歩以上）" +
-                                "歩き・走りらしい速さで歩くと残ります。「歩行を開始」で始めた歩行は必ず残ります。"
+                            "まだ歩行の記録はありません。自動で見つけた歩行は、設定の「歩行として残す条件」を満たすと" +
+                                "残ります（既定は 500 m 以上・5 分以上で、歩き・走りらしい速さ）。「歩行を開始」で始めた歩行は必ず残ります。"
                         )
                     )
                 }
@@ -139,13 +154,13 @@ fun WalksScreen(
             Note(
                 tr(
                     "Showing the last $days days. Tap a walk for its stride, charts, or to delete it. " +
-                        "Automatically detected walks are only kept when they look like walking or running: " +
-                        qualityText() + " " +
+                        "Automatically detected walks are only kept when they look like walking or running. " +
+                        qualityText(criteria) + " " +
                         "Walks stay on this phone and are never uploaded; the points sent to the server " +
                         "are the same as without walk detection. A “~” distance means GPS was unavailable " +
                         "(indoors, underground) and it was estimated from your steps.",
                     "直近 $days 日分を表示しています。行をタップすると歩幅・グラフの表示や削除ができます。" +
-                        "自動で見つけた歩行は、歩き・走りらしいものだけを残します。" + qualityText() +
+                        "自動で見つけた歩行は、歩き・走りらしいものだけを残します。" + qualityText(criteria) +
                         "歩行の記録はこの端末の中だけにあり、サーバーへは送りません（サーバーへ送る点は、" +
                         "歩行の検知が無いときと同じです）。距離の「~」は GPS が取れず（屋内・地下など）、" +
                         "歩数から見積もったことを表します。"
@@ -180,17 +195,22 @@ fun WalksScreen(
     }
 }
 
-/** 基準の説明（数値は WalkRules から） */
-internal fun qualityText(): String {
-    val r = WalkRules
+/** 残す条件の説明（設定の値から。オフの条件は書かない） */
+internal fun qualityText(c: WalkCriteria): String {
+    val en = ArrayList<String>(); val ja = ArrayList<String>()
+    if (c.minDistanceM > 0) { en += "under ${Geo.formatDistance(c.minDistanceM.toDouble())}"; ja += "距離 ${Geo.formatDistance(c.minDistanceM.toDouble())} 未満" }
+    if (c.minDurationMin > 0) { en += "shorter than ${c.minDurationMin} min"; ja += "${c.minDurationMin} 分未満" }
+    if (c.minSpeedKmh > 0) { en += "an average speed under ${c.minSpeedKmh} km/h"; ja += "平均速度 ${c.minSpeedKmh} km/h 未満" }
+    if (c.maxSpeedKmh > 0) { en += "over ${c.maxSpeedKmh} km/h"; ja += "${c.maxSpeedKmh} km/h 超" }
+    if (c.minStrideCm > 0) { en += "a stride under ${c.minStrideCm} cm"; ja += "歩幅 ${c.minStrideCm} cm 未満" }
+    if (c.maxStrideCm > 0) { en += "a stride over ${c.maxStrideCm / 100.0} m"; ja += "歩幅 ${c.maxStrideCm / 100.0} m 超" }
+    if (c.minCadence > 0) { en += "fewer than ${c.minCadence} steps a minute"; ja += "1分の歩数 ${c.minCadence} 歩未満" }
+    if (en.isEmpty()) return tr("No criteria are set (Settings → Walk criteria).", "条件はすべてオフです（設定 → 歩行として残す条件）。")
     return tr(
-        "Left out: an average speed under ${r.QUALITY_MIN_SPEED_KMH.toInt()} km/h or over " +
-            "${r.QUALITY_MAX_SPEED_KMH.toInt()} km/h, a stride under ${(r.QUALITY_MIN_STRIDE_M * 100).toInt()} cm " +
-            "or over ${r.QUALITY_MAX_STRIDE_M.toInt()} m, or fewer than ${r.QUALITY_MIN_CADENCE.toInt()} steps a " +
-            "minute (time spent standing still is not counted).",
-        "除外するのは、平均速度が ${r.QUALITY_MIN_SPEED_KMH.toInt()} km/h 未満か ${r.QUALITY_MAX_SPEED_KMH.toInt()} km/h 超、" +
-            "歩幅が ${(r.QUALITY_MIN_STRIDE_M * 100).toInt()} cm 未満か ${r.QUALITY_MAX_STRIDE_M.toInt()} m 超、" +
-            "1分の歩数が ${r.QUALITY_MIN_CADENCE.toInt()} 歩未満のものです（立ち止まっていた時間は除いて測ります）。"
+        "Left out: " + en.joinToString(", ") + " (time spent standing still is not counted for speed and cadence; " +
+            "change these in Settings → Walk criteria).",
+        "除外するのは、" + ja.joinToString("・") + " のものです（速度とピッチは立ち止まっていた時間を除いて測ります。" +
+            "設定 →「歩行として残す条件」で変えられます）。"
     )
 }
 

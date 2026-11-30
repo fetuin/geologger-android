@@ -17,6 +17,7 @@ data class Settings(
     val highAccuracy: Boolean = false,
     val walkDetect: Boolean = true,  // 歩数センサーで歩行を検知し、歩行中は測位を速める
     val lang: String = "auto",       // 表示言語 auto / en / ja
+    val walkCriteria: com.usepocket.geologger.walk.WalkCriteria = com.usepocket.geologger.walk.WalkCriteria(),
 ) {
     val canUpload: Boolean
         get() = serverUrl.isNotEmpty() && userId.isNotEmpty() && password.isNotEmpty()
@@ -56,6 +57,17 @@ object Prefs {
             highAccuracy = p.getBoolean("highAccuracy", false),
             walkDetect = p.getBoolean("walkDetect", true),
             lang = com.usepocket.geologger.i18n.I18n.normalize(p.getString("lang", "auto")),
+            walkCriteria = com.usepocket.geologger.walk.WalkCriteria.DEFAULT.let { d ->
+                com.usepocket.geologger.walk.WalkCriteria(
+                    minDistanceM = p.getInt("wc.minDistanceM", d.minDistanceM),
+                    minDurationMin = p.getInt("wc.minDurationMin", d.minDurationMin),
+                    minSpeedKmh = p.getInt("wc.minSpeedKmh", d.minSpeedKmh),
+                    maxSpeedKmh = p.getInt("wc.maxSpeedKmh", d.maxSpeedKmh),
+                    minStrideCm = p.getInt("wc.minStrideCm", d.minStrideCm),
+                    maxStrideCm = p.getInt("wc.maxStrideCm", d.maxStrideCm),
+                    minCadence = p.getInt("wc.minCadence", d.minCadence),
+                )
+            },
         )
         cache = s
         return s
@@ -83,6 +95,15 @@ object Prefs {
             putBoolean("highAccuracy", clean.highAccuracy)
             putBoolean("walkDetect", clean.walkDetect)
             putString("lang", com.usepocket.geologger.i18n.I18n.normalize(clean.lang))
+            clean.walkCriteria.let { c ->
+                putInt("wc.minDistanceM", c.minDistanceM.coerceAtLeast(0))
+                putInt("wc.minDurationMin", c.minDurationMin.coerceAtLeast(0))
+                putInt("wc.minSpeedKmh", c.minSpeedKmh.coerceAtLeast(0))
+                putInt("wc.maxSpeedKmh", c.maxSpeedKmh.coerceAtLeast(0))
+                putInt("wc.minStrideCm", c.minStrideCm.coerceAtLeast(0))
+                putInt("wc.maxStrideCm", c.maxStrideCm.coerceAtLeast(0))
+                putInt("wc.minCadence", c.minCadence.coerceAtLeast(0))
+            }
             apply()
         }
         cache = clean

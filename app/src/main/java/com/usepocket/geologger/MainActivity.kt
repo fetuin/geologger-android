@@ -69,6 +69,7 @@ import com.usepocket.geologger.ui.MapScreen
 import com.usepocket.geologger.ui.SettingsScreen
 import com.usepocket.geologger.ui.WalksScreen
 import com.usepocket.geologger.ui.WalkDetailScreen
+import com.usepocket.geologger.ui.WalkCompareScreen
 import com.usepocket.geologger.i18n.I18n
 import com.usepocket.geologger.i18n.tr
 import com.usepocket.geologger.walk.WalkSample
@@ -234,6 +235,9 @@ class MainActivity : ComponentActivity() {
         var walkStatus by remember { mutableStateOf(LocationService.walkStatus) }
         // 1.3 までに残った、基準に合わない自動の歩行
         var unfitIds by remember { mutableStateOf(emptyList<Long>()) }
+        // 推移を比べられる歩行（新しい順）と、比べる画面を開いているか
+        var compareCands by remember { mutableStateOf(emptyList<Walk>()) }
+        var comparing by remember { mutableStateOf(false) }
         // 詳細を開いている歩行
         var walkDetail by remember { mutableStateOf<Long?>(null) }
         var detailWalk by remember { mutableStateOf<Walk?>(null) }
@@ -264,11 +268,14 @@ class MainActivity : ComponentActivity() {
             val cnt = ExportRange.entries.associateWith { Exporter.count(this@MainActivity, it) }
             val now = System.currentTimeMillis() / 1000
             val ws = db.walksSince(WalkDays.dayStart(now) - (WALK_DAYS - 1) * 86400L)
-            val unfit = db.walksAutoDone().filter { WalkQuality.check(it) != null }.map { it.id }
+            val sampled = db.walkIdsWithSamples()
+            val cands = ws.filter { it.done && it.fixes >= 3 && it.id in sampled }.take(20)
+            val unfit = db.walksAutoDone().filter { WalkQuality.check(it, Prefs.load(this@MainActivity).walkCriteria) != null }.map { it.id }
             withContext(Dispatchers.Main) {
                 stats = st; status = us; points = pts; counts = cnt
                 walks = ws
                 unfitIds = unfit
+                compareCands = cands
                 walkStatus = if (LocationService.isRunning) LocationService.walkStatus else "off"
                 settings = Prefs.load(this@MainActivity)
                 tracking = Prefs.isTracking(this@MainActivity)
@@ -379,7 +386,7 @@ class MainActivity : ComponentActivity() {
                         ).forEach { (key, label) ->
                             val on = tab == key
                             Column(
-                                Modifier.weight(1f).clickable { tab = key; walkDetail = null }.padding(vertical = 10.dp),
+                                Modifier.weight(1f).clickable { tab = key; walkDetail = null; comparing = false }.padding(vertical = 10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Box(
@@ -464,7 +471,16 @@ class MainActivity : ComponentActivity() {
                     "walks" -> {
                         val openId = walkDetail
                         val w = detailWalk
-                        if (openId != null && w != null && w.id == openId) {
+                        if (comparing) {
+                            BackHandler { comparing = false }
+                            WalkCompareScreen(
+                                candidates = compareCands,
+                                loadSamples = { ids ->
+                                    withContext(Dispatchers.IO) { ids.associateWith { db.walkSamples(it) } }
+                                },
+                                onBack = { comparing = false },
+                            )
+                        } else if (openId != null && w != null && w.id == openId) {
                             BackHandler { walkDetail = null }
                             val sameDay = walks.filter { WalkDays.dayStart(it.startT) == WalkDays.dayStart(w.startT) }
                                 .sortedBy { it.startT }
@@ -508,6 +524,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpen = { walkDetail = it },
                                 unfitCount = unfitIds.size,
+                                criteria = settings.walkCriteria,
+                                canCompare = compareCands.isNotEmpty(),
+                                onCompare = { comparing = true },
                                 onRemoveUnfit = {
                                     val ids = unfitIds
                                     lifecycleScope.launch {

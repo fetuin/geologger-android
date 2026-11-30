@@ -185,7 +185,7 @@ class LocationService : Service(), LocationListener {
         worker.execute {
             runCatching {
                 PointDb.get(this).walkCloseOpen(
-                    WalkRules.KEEP_MIN_DURATION_MS / 1000, WalkRules.KEEP_MIN_STEPS
+                    Prefs.load(this).walkCriteria.minDurationMin * 60L, WalkRules.KEEP_MIN_STEPS
                 )
             }
         }
@@ -484,7 +484,9 @@ class LocationService : Service(), LocationListener {
                     val fixes = walkDist.fixes
                     val manual = e.manual
                     // 自動の歩行は、速度・歩幅・ピッチが歩き・走りらしくなければ残さない
-                    val reason = if (manual) null else WalkQuality.check(dist, fixes, st, e.activeMs)
+                    val reason = if (manual) null else WalkQuality.check(
+                        dist, fixes, st, e.activeMs, Prefs.load(this).walkCriteria, e.durationMs
+                    )
                     val keep = e.worthKeeping && reason == null
                     if (reason != null) Log.i(TAG, "歩行を除外 reason=$reason")
                     worker.execute {

@@ -328,6 +328,14 @@ class PointDb private constructor(context: Context) :
         db.execSQL("DELETE FROM walk_samples WHERE walk_id NOT IN (SELECT id FROM walks)")
     }
 
+    /** 途中経過（推移グラフ用）が残っている歩行の id */
+    fun walkIdsWithSamples(): Set<Long> =
+        readableDatabase.rawQuery("SELECT DISTINCT walk_id FROM walk_samples", null).use { c ->
+            val out = HashSet<Long>(c.count)
+            while (c.moveToNext()) out += c.getLong(0)
+            out
+        }
+
     /** 終わった自動の歩行すべて（基準に合わない古い記録の掃除用） */
     fun walksAutoDone(): List<Walk> =
         readableDatabase.rawQuery(

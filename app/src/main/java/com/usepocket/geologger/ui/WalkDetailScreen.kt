@@ -116,6 +116,13 @@ fun WalkDetailScreen(
                         format = { String.format(Locale.US, "%.2f m", it) },
                     )
                 }
+                Card {
+                    LineChart(
+                        title = tr("Cadence", "ピッチ"),
+                        points = series.cadence,
+                        format = metricFormat(com.usepocket.geologger.walk.Metric.CADENCE),
+                    )
+                }
             }
             Note(
                 tr(

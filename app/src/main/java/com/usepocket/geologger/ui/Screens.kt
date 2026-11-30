@@ -533,6 +533,8 @@ fun SettingsScreen(
             ) { onChange(s.copy(walkDetect = it), true, false) }
         }
 
+        WalkCriteriaCard(s.walkCriteria) { onChange(s.copy(walkCriteria = it), false, false) }
+
         Card {
             SectionTitle(tr("Stored data", "保存データ"))
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -587,6 +589,79 @@ fun SettingsScreen(
             SectionTitle(tr("About", "このアプリについて"))
             Body("GeoLogger $version")
             Note(tr("Made by usePocket (usepocket.com)", "開発元: usePocket（usepocket.com）"))
+        }
+    }
+}
+
+/**
+ * 自動で見つけた歩行を残す条件（1.5〜）。項目ごとに決まった選択肢から選ぶ（0 はオフ）。
+ * 変えた条件はこれから終わる歩行に当たる。前に残った記録は歩行タブの「まとめて削除」で整理できる。
+ */
+@Composable
+private fun WalkCriteriaCard(
+    c: com.usepocket.geologger.walk.WalkCriteria,
+    onChange: (com.usepocket.geologger.walk.WalkCriteria) -> Unit,
+) {
+    val W = com.usepocket.geologger.walk.WalkCriteria
+    val off = tr("Off", "オフ")
+    Card {
+        SectionTitle(tr("Walk criteria", "歩行として残す条件"))
+        Note(
+            tr(
+                "An automatically detected walk is kept only when it meets every condition below. " +
+                    "Walks you start or end by hand are always kept. Speed and cadence leave out the time " +
+                    "spent standing still.",
+                "自動で見つけた歩行は、下の条件をすべて満たすときだけ残します。手動で始めた・終えた歩行は" +
+                    "必ず残します。速度とピッチは、立ち止まっていた時間を除いて測ります。"
+            )
+        )
+        CriteriaRow(tr("Minimum distance", "最低の距離"), W.DISTANCE_CHOICES, c.minDistanceM,
+            { if (it == 0) off else Geo.formatDistance(it.toDouble()) }) { onChange(c.copy(minDistanceM = it)) }
+        CriteriaRow(tr("Minimum time", "最低の時間"), W.DURATION_CHOICES, c.minDurationMin,
+            { if (it == 0) off else tr("$it min", "${it}分") }) { onChange(c.copy(minDurationMin = it)) }
+        CriteriaRow(tr("Slowest average speed", "平均速度の下限"), W.MIN_SPEED_CHOICES, c.minSpeedKmh,
+            { if (it == 0) off else "$it km/h" }) { onChange(c.copy(minSpeedKmh = it)) }
+        CriteriaRow(tr("Fastest average speed", "平均速度の上限"), W.MAX_SPEED_CHOICES, c.maxSpeedKmh,
+            { if (it == 0) off else "$it km/h" }) { onChange(c.copy(maxSpeedKmh = it)) }
+        CriteriaRow(tr("Shortest stride", "歩幅の下限"), W.MIN_STRIDE_CHOICES, c.minStrideCm,
+            { if (it == 0) off else "$it cm" }) { onChange(c.copy(minStrideCm = it)) }
+        CriteriaRow(tr("Longest stride", "歩幅の上限"), W.MAX_STRIDE_CHOICES, c.maxStrideCm,
+            { if (it == 0) off else "${it / 100.0} m" }) { onChange(c.copy(maxStrideCm = it)) }
+        CriteriaRow(tr("Lowest cadence (steps a minute)", "ピッチの下限（1分の歩数）"), W.CADENCE_CHOICES, c.minCadence,
+            { if (it == 0) off else tr("$it /min", "$it 歩/分") }) { onChange(c.copy(minCadence = it)) }
+        Note(
+            tr(
+                "Without GPS (indoors, underground) only time, distance estimated from steps, and cadence are checked. " +
+                    "New criteria apply to walks that end from now on; older walks that no longer meet them can " +
+                    "be removed together on the Walks tab.",
+                "GPS が取れない歩行（屋内・地下）は、時間・歩数から見積もった距離・ピッチだけで判断します。" +
+                    "変えた条件はこれから終わる歩行に当たります。前に残った記録で条件に合わないものは、" +
+                    "歩行タブからまとめて削除できます。"
+            )
+        )
+        if (c != W.DEFAULT) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                PrimaryButton(tr("Back to defaults", "既定値に戻す"), Modifier.weight(1f), plain = true,
+                    onClick = { onChange(W.DEFAULT) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun CriteriaRow(
+    label: String,
+    choices: List<Int>,
+    value: Int,
+    text: (Int) -> String,
+    onPick: (Int) -> Unit,
+) {
+    Text(label, color = Hue.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 8.dp)) {
+        // 設定ファイルに選択肢以外の値が入っていても、選べる形で見せる
+        (if (value in choices) choices else (choices + value).sorted()).forEach { v ->
+            Pill(text(v), value == v) { onPick(v) }
         }
     }
 }

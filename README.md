@@ -27,7 +27,7 @@ Gradle はラッパーが用意します。
 ```bash
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
-./gradlew testDebugUnitTest     # 単体テスト 53 件
+./gradlew testDebugUnitTest     # 単体テスト 59 件
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/
 ./gradlew assembleRelease       # 署名設定があれば署名済みで出る
 ./gradlew lintRelease           # app/build/reports/lint-results-release.html
@@ -192,6 +192,18 @@ Activity Recognition API（Play 開発者サービス）は使いません。And
 - 1.3 までに残った、基準に合わない自動の歩行は、歩行タブに件数と「まとめて削除」を出します
   （保存済みの記録には一時停止の時間が無いので、全体の時間で判定します）
 
+### 1.5 で足したもの
+
+- **残す条件を設定に**（`WalkCriteria`、Settings の「Walk criteria / 歩行として残す条件」）。
+  最低の距離（既定 500m）・最低の時間（既定 5 分）を足し、速度・歩幅・ピッチの上下限も
+  決まった選択肢から選べる（0 = オフ）。保存は `wc.*` のキー。距離は GPS が無ければ歩数からの見積もりで見る。
+  条件を変えると、歩行タブの「まとめて削除」の件数も新しい条件で数え直す
+- **最近の歩行を比べる**（`ui/WalkCompareScreen.kt`）。最大3回分の推移を重ねる。
+  横軸は歩き始めからの距離（100m 以上の区間）か時間、縦軸は速度・歩幅・ピッチ
+  （`WalkSeries.profile`）。区間の長さはいちばん長い歩行に合わせてそろえる。
+  色は dataviz の検証でどの組み合わせでも見分けられた3色（`SeriesColors`）で、選んだ歩行についていく
+- 詳細画面にピッチの推移グラフを追加
+
 DB は版 2 で `walks` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
 （`points` には手を付けていません）。
 
@@ -214,7 +226,7 @@ app/src/main/java/com/usepocket/geologger/
   export/Formats.kt          CSV / GPX / GeoJSON の整形    ← 単体テスト対象
   export/Exporter.kt         書き出し・共有・ダウンロード保存
   ui/                        Compose の画面（Log / Walks / Map / Export / Settings）
-app/src/test/                単体テスト 53 件
+app/src/test/                単体テスト 59 件
 docs/                        配布ページ一式（そのままサーバーへ上げる）
 tools/make_icons.py          アイコン生成
 ```

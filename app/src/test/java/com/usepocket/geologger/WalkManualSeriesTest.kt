@@ -103,7 +103,7 @@ class WalkSeriesTest {
         assertEquals(10, r.speed.size)
         r.speed.forEach { assertEquals(4.5, it.value!!, 0.05) }
         r.stride.forEach { assertEquals(0.70, it.value!!, 0.02) }
-        assertEquals(0.5, r.speed.first().minute, 0.001)
+        assertEquals(0.5, r.speed.first().x, 0.001)
     }
 
     @Test

@@ -26,21 +26,11 @@ object WalkRules {
     /** 最後の1歩からこれだけ経てば、そのアクティビティーは終わり */
     const val END_AFTER_MS = 180_000L
 
-    /** 短すぎる歩行は記録に残さない（部屋の移動や駅の構内など） */
-    const val KEEP_MIN_DURATION_MS = 120_000L
-    const val KEEP_MIN_STEPS = 150
-
     /**
-     * 自動で見つけた歩行が「歩き・走り」らしいかの基準（1.4〜）。外れたものは残さない。
-     * 速度とピッチは立ち止まっていた時間を除いて測る（信号待ちで平均が下がらないように）。
-     * GPS がほとんど取れなかった歩行は距離が見積もりなので、ピッチだけで判断する。
-     * 手で始めた・終えた歩行には当てない。
+     * 歩数がこれ未満の自動の歩行は残さない（部屋の移動や駅の構内など）。
+     * 時間・距離の下限は 1.5 から設定（[WalkCriteria]）。
      */
-    const val QUALITY_MIN_SPEED_KMH = 3.0
-    const val QUALITY_MAX_SPEED_KMH = 20.0
-    const val QUALITY_MIN_STRIDE_M = 0.30
-    const val QUALITY_MAX_STRIDE_M = 2.0
-    const val QUALITY_MIN_CADENCE = 60.0
+    const val KEEP_MIN_STEPS = 150
 
     /** 歩行中の測位間隔 */
     const val FAST_INTERVAL_MS = 5_000L
@@ -92,10 +82,12 @@ sealed interface WalkEvent {
         /** 実際に歩いていた時間 */
         val activeMs: Long get() = (durationMs - pausedMs).coerceAtLeast(1)
 
-        /** 記録に残すほどの歩行だったか。手で始めた・終えたものは必ず残す */
+        /**
+         * 歩数の面で残す値打ちがあるか。手で始めた・終えたものは必ず残す。
+         * 時間・距離・速度などの条件は [WalkQuality] で別に見る。
+         */
         val worthKeeping: Boolean
-            get() = manual ||
-                (durationMs >= WalkRules.KEEP_MIN_DURATION_MS && steps >= WalkRules.KEEP_MIN_STEPS)
+            get() = manual || steps >= WalkRules.KEEP_MIN_STEPS
     }
 }
 
@@ -372,34 +364,74 @@ object WalkDays {
 }
 
 /**
- * 自動で見つけた歩行が、歩き・走りとして筋が通っているか（1.4〜）。
+ * 自動で見つけた歩行を残す条件（1.5 から設定で変えられる）。0 はその条件を使わない。
+ * 既定値はユーザーと決めた値: 500m 以上・5 分以上、平均 3〜20km/h、歩幅 30cm〜2m、ピッチ 60歩/分以上。
+ */
+data class WalkCriteria(
+    val minDistanceM: Int = 500,
+    val minDurationMin: Int = 5,
+    val minSpeedKmh: Int = 3,
+    val maxSpeedKmh: Int = 20,
+    val minStrideCm: Int = 30,
+    val maxStrideCm: Int = 200,
+    val minCadence: Int = 60,
+) {
+    companion object {
+        val DEFAULT = WalkCriteria()
+
+        // 設定画面で選べる値（0 = オフ）
+        val DISTANCE_CHOICES = listOf(0, 200, 500, 1000, 2000)
+        val DURATION_CHOICES = listOf(0, 2, 5, 10, 15)
+        val MIN_SPEED_CHOICES = listOf(0, 2, 3, 4)
+        val MAX_SPEED_CHOICES = listOf(10, 15, 20, 25, 0)
+        val MIN_STRIDE_CHOICES = listOf(0, 20, 30, 40)
+        val MAX_STRIDE_CHOICES = listOf(150, 200, 250, 0)
+        val CADENCE_CHOICES = listOf(0, 40, 60, 80, 100)
+    }
+}
+
+/**
+ * 自動で見つけた歩行を残すかどうか（1.4〜、1.5 で条件を設定に）。
  * 乗り物の揺れ、手に持って振った、家の中をうろうろした、などを残さないため。
+ * 速度とピッチは立ち止まっていた時間を除いて測る（信号待ちで平均が下がらないように）。
+ * GPS がほとんど取れなかった歩行は距離が歩数からの見積もりなので、速度・歩幅では判断しない。
+ * 手で始めた・終えた歩行には当てない。
  */
 object WalkQuality {
-    enum class Reason { TOO_SLOW, TOO_FAST, STRIDE_SHORT, STRIDE_LONG, LOW_CADENCE }
+    enum class Reason { TOO_SHORT_DISTANCE, TOO_SHORT_TIME, TOO_SLOW, TOO_FAST, STRIDE_SHORT, STRIDE_LONG, LOW_CADENCE }
 
     /**
      * 外れていればその理由、問題なければ null。
      * @param activeMs 立ち止まっていた時間を除いた歩行時間
+     * @param durationMs 全体の時間（最低時間の判定に使う）。省略時は activeMs
      */
-    fun check(distM: Double, fixes: Int, steps: Int, activeMs: Long): Reason? {
+    fun check(
+        distM: Double,
+        fixes: Int,
+        steps: Int,
+        activeMs: Long,
+        c: WalkCriteria = WalkCriteria.DEFAULT,
+        durationMs: Long = activeMs,
+    ): Reason? {
+        val gps = fixes >= 3
+        val shownDist = WalkFormat.distance(distM, fixes, steps).first
+        if (c.minDurationMin > 0 && durationMs < c.minDurationMin * 60_000L) return Reason.TOO_SHORT_TIME
+        if (c.minDistanceM > 0 && shownDist < c.minDistanceM) return Reason.TOO_SHORT_DISTANCE
         val min = activeMs / 60_000.0
-        if (min <= 0) return Reason.LOW_CADENCE
-        if (steps / min < WalkRules.QUALITY_MIN_CADENCE) return Reason.LOW_CADENCE
-        // GPS がほとんど無い歩行は距離が歩数からの見積もりなので、速度・歩幅では判断しない
-        if (fixes < 3) return null
-        val kmh = distM / (activeMs / 1000.0) * 3.6
-        if (kmh < WalkRules.QUALITY_MIN_SPEED_KMH) return Reason.TOO_SLOW
-        if (kmh > WalkRules.QUALITY_MAX_SPEED_KMH) return Reason.TOO_FAST
+        if (c.minCadence > 0 && (min <= 0 || steps / min < c.minCadence)) return Reason.LOW_CADENCE
+        if (!gps) return null
+        val kmh = distM / (activeMs.coerceAtLeast(1) / 1000.0) * 3.6
+        if (c.minSpeedKmh > 0 && kmh < c.minSpeedKmh) return Reason.TOO_SLOW
+        if (c.maxSpeedKmh > 0 && kmh > c.maxSpeedKmh) return Reason.TOO_FAST
         if (steps > 0) {
-            val stride = distM / steps
-            if (stride < WalkRules.QUALITY_MIN_STRIDE_M) return Reason.STRIDE_SHORT
-            if (stride > WalkRules.QUALITY_MAX_STRIDE_M) return Reason.STRIDE_LONG
+            val strideCm = distM / steps * 100
+            if (c.minStrideCm > 0 && strideCm < c.minStrideCm) return Reason.STRIDE_SHORT
+            if (c.maxStrideCm > 0 && strideCm > c.maxStrideCm) return Reason.STRIDE_LONG
         }
         return null
     }
 
     /** 保存済みの記録に当てる（立ち止まりの時間は残していないので、全体の時間で測る） */
-    fun check(w: com.usepocket.geologger.data.Walk): Reason? =
-        if (w.manual) null else check(w.distM, w.fixes, w.steps, w.durationMs)
+    fun check(w: com.usepocket.geologger.data.Walk, c: WalkCriteria = WalkCriteria.DEFAULT): Reason? =
+        if (w.manual) null else check(w.distM, w.fixes, w.steps, w.durationMs, c, w.durationMs)
 }
