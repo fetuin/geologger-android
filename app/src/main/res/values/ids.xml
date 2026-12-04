@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 歩行の地図（WebView）の読み込みが済んだ印 -->
+    <item name="walk_map_ready" type="id" />
+</resources>

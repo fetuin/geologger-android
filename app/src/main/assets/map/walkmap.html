@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<!--
+  歩行1回の軌跡を国土地理院の地図に描く（GeoLogger Android 1.6〜）。
+  アプリの WebView から file:///android_asset/map/walkmap.html として開き、
+  読み込み後に showTrack({...}) を呼ぶ。Leaflet は同梱（BSD-2、LICENSE-leaflet.txt）。
+  圏外では地図の画像が出ず、軌跡だけが暗い背景に出る。
+-->
+<link rel="stylesheet" href="leaflet.css">
+<style>
+  html, body, #map { margin: 0; height: 100%; background: #0E0F11; }
+  .leaflet-container { background: #0E0F11; font: 12px sans-serif; }
+  .leaflet-control-attribution { background: rgba(14,15,17,.75) !important; color: #9AA4AE; }
+  .leaflet-control-attribution a { color: #5BC8FF; }
+  #note { position: absolute; left: 12%; right: 12%; top: 40%; text-align: center; color: #E6EDF3;
+          background: rgba(14,15,17,.85); border-radius: 8px; padding: 10px 12px;
+          font: 13px sans-serif; z-index: 500; pointer-events: none; display: none; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="note"></div>
+<script src="leaflet.js"></script>
+<script>
+  var map = L.map('map', { zoomControl: true, attributionControl: true, zoomSnap: 0.5 });
+  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+    maxZoom: 18, minZoom: 5,
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>'
+  }).addTo(map);
+  map.setView([35.68, 139.76], 12);
+  var layer = L.layerGroup().addTo(map);
+
+  // d = { pts: [[lat, lon], ...], note: "..." }
+  function showTrack(d) {
+    layer.clearLayers();
+    var pts = (d && d.pts) || [];
+    var note = document.getElementById('note');
+    if (!pts.length) {
+      note.textContent = (d && d.empty) || '';
+      note.style.display = 'block';
+      return;
+    }
+    note.style.display = 'none';
+    if (pts.length > 1) {
+      // 濃い縁取りの上に線を重ねて、どの地図の色の上でも見えるようにする。
+      // 色は地理院地図に無い赤紫（緑は鉄道、青は水、黄・橙は道路と紛れる）
+      L.polyline(pts, { color: '#0E0F11', weight: 7, opacity: 0.55 }).addTo(layer);
+      L.polyline(pts, { color: '#E0198A', weight: 4, opacity: 1 }).addTo(layer);
+    }
+    L.circleMarker(pts[0], { radius: 7, color: '#0E0F11', weight: 2, fillColor: '#E5C100', fillOpacity: 1 })
+      .bindTooltip(d.startLabel || 'Start').addTo(layer);
+    L.circleMarker(pts[pts.length - 1], { radius: 7, color: '#0E0F11', weight: 2, fillColor: '#F85149', fillOpacity: 1 })
+      .bindTooltip(d.endLabel || 'End').addTo(layer);
+    if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [24, 24], maxZoom: 17 });
+    else map.setView(pts[0], 16);
+  }
+  window.showTrack = showTrack;
+  window.__ready = true;
+</script>
+</body>
+</html>

@@ -292,7 +292,18 @@ class WalkDistance {
 object SaveThrottle {
     fun pass(lastPassedMs: Long?, nowMs: Long, intervalSec: Int): Boolean =
         lastPassedMs == null || nowMs - lastPassedMs >= intervalSec * 1000L - 1000L
+
+    /**
+     * 保存・送信の間隔（秒）。歩行の途中（一時停止中も含む）は、設定の「歩行中の送信間隔」
+     * まで広げる（1.6〜。歩行中は高精度の測位で毎回きっちり動きが出るため、普段の間隔のままだと多すぎた）。
+     * @param walkUploadMin 0 なら普段と同じ
+     */
+    fun intervalSec(normalSec: Int, inWalk: Boolean, walkUploadMin: Int): Int =
+        if (inWalk && walkUploadMin > 0) maxOf(normalSec, walkUploadMin * 60) else normalSec
 }
+
+/** 設定画面で選べる「歩行中の送信間隔」（分。0 = 普段と同じ） */
+val WALK_UPLOAD_CHOICES = listOf(0, 2, 5, 10, 15, 30)
 
 object WalkFormat {
     /** 「45 s」「19 min 05 s」「1 h 05 min」（日本語では「45秒」「19分05秒」「1時間05分」） */

@@ -87,11 +87,13 @@ fun LogScreen(
                                 "when you have moved ${settings.minMoveM} m or more. Recording resumes " +
                                 "by itself after the phone restarts." +
                                 if (settings.walkDetect) " While you walk, fixes speed up to measure the " +
-                                    "walk (see Walks); what is stored and uploaded stays the same." else "",
+                                    "walk (see Walks), and a point is sent to the server " +
+                                    (if (settings.walkUploadMin > 0) "at most every ${settings.walkUploadMin} min." else "at the normal interval.") else "",
                             "測位は最短 ${settings.intervalSec} 秒ごとで、${settings.minMoveM} m 以上動いたときだけ" +
                                 "記録します。端末を再起動しても自動で再開します。" +
-                                if (settings.walkDetect) "歩いているあいだは歩行を測るため測位が速くなります" +
-                                    "（「歩行」タブ）。保存・送信する点は変わりません。" else ""
+                                if (settings.walkDetect) "歩いているあいだは歩行を測るため測位が速くなり（「歩行」タブ）、" +
+                                    "サーバーへ送る点は" +
+                                    (if (settings.walkUploadMin > 0) "最短 ${settings.walkUploadMin} 分ごとになります。" else "普段と同じ間隔です。") else ""
                         )
                     else
                         tr("Start recording to log your location in the background.", "「記録を開始」で、裏で位置を記録します。")
@@ -484,6 +486,27 @@ fun SettingsScreen(
                         "新しい点をその都度送るので、サーバーに残る時刻が実際の測位時刻に近くなります。"
                     )
             )
+        }
+
+        Card {
+            SectionTitle(tr("Sending while walking", "歩行中の送信"))
+            Note(
+                tr(
+                    "While you walk, fixes are taken every few seconds to measure the walk, so even the normal " +
+                        "interval sends a point every time. This sets how often a point is sent to the server " +
+                        "during a walk. The map on each walk still shows the detailed route.",
+                    "歩いているあいだは歩行を測るために数秒ごとに測位するので、普段の間隔のままだと毎回きっちり" +
+                        "点が送られます。歩行中にサーバーへ送る間隔をここで決めます。アプリの歩行の地図には、" +
+                        "これとは別に詳しい道すじを残します。"
+                )
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 10.dp)) {
+                com.usepocket.geologger.walk.WALK_UPLOAD_CHOICES.forEach { v ->
+                    Pill(if (v == 0) tr("Same as normal", "普段と同じ") else tr("Every $v min", "$v 分ごと"),
+                        s.walkUploadMin == v) { onChange(s.copy(walkUploadMin = v), false, false) }
+                }
+            }
         }
 
         Card {

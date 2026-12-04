@@ -242,6 +242,8 @@ class MainActivity : ComponentActivity() {
         var walkDetail by remember { mutableStateOf<Long?>(null) }
         var detailWalk by remember { mutableStateOf<Walk?>(null) }
         var detailSamples by remember { mutableStateOf(emptyList<WalkSample>()) }
+        var detailTrack by remember { mutableStateOf(emptyList<Point>()) }
+        var detailTrackDetailed by remember { mutableStateOf(true) }
 
         // 地図
         var mapRange by remember { mutableStateOf("today") }
@@ -314,7 +316,12 @@ class MainActivity : ComponentActivity() {
             } else {
                 val (w, smp) = withContext(Dispatchers.IO) { db.walkGet(id) to db.walkSamples(id) }
                 if (w == null) walkDetail = null
-                detailWalk = w; detailSamples = smp
+                // 詳しい軌跡（1.6〜）。無ければ、その時間に保存した点で代わりに描く
+                val (trk, detailed) = withContext(Dispatchers.IO) {
+                    val t = db.walkTrack(id)
+                    if (t.isNotEmpty() || w == null) t to true else db.pointsBetween(w.startT, w.endT) to false
+                }
+                detailWalk = w; detailSamples = smp; detailTrack = trk; detailTrackDetailed = detailed
             }
         }
 
@@ -488,6 +495,8 @@ class MainActivity : ComponentActivity() {
                                 walk = w,
                                 number = (sameDay.indexOfFirst { it.id == w.id } + 1).coerceAtLeast(1),
                                 samples = detailSamples,
+                                track = detailTrack,
+                                detailedTrack = detailTrackDetailed,
                                 onBack = { walkDetail = null },
                                 onDelete = {
                                     lifecycleScope.launch {

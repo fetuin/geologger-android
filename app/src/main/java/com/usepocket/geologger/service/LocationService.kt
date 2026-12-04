@@ -325,20 +325,27 @@ class LocationService : Service(), LocationListener {
         val nowMs = System.currentTimeMillis()
         handleWalk(detector.tick(nowMs))
         if (detector.state == WalkState.WALKING) {
-            walkDist.add(
-                Fix(
-                    tMs = location.time.takeIf { it > 0 } ?: nowMs,
-                    lat = location.latitude,
-                    lon = location.longitude,
-                    acc = if (location.hasAccuracy()) location.accuracy.toDouble() else null,
-                )
-            )
+            val acc = if (location.hasAccuracy()) location.accuracy.toDouble() else null
+            val tMs = location.time.takeIf { it > 0 } ?: nowMs
+            walkDist.add(Fix(tMs = tMs, lat = location.latitude, lon = location.longitude, acc = acc))
+            // アプリの地図用に詳しい軌跡を残す（精度の悪い測位は描かない）。サーバーへは送らない
+            if (acc == null || acc <= WalkRules.MAX_ACCURACY_M) {
+                val lat = location.latitude
+                val lon = location.longitude
+                worker.execute {
+                    runCatching { walkRowId?.let { PointDb.get(this).walkTrackAdd(it, tMs / 1000, lat, lon, acc) } }
+                }
+            }
             saveWalkProgress(force = false)
         }
 
-        // 歩行中は測位が速いので、保存・送信へ回すのは今まで通りの間隔ごとに1回だけ
+        // 保存・送信へ回すのは設定の間隔ごとに1回だけ。歩行の途中は「歩行中の送信間隔」まで広げる。
+        // 普段の測位でも間引く: 測位を登録し直した直後（歩行の一時停止・終了で普段の測位に戻したとき）は
+        // OS が最短間隔を待たずにすぐ1回届けるので、そのままだと余分な点が送られていた（1.5 まで）
+        val s = Prefs.load(this)
+        val interval = SaveThrottle.intervalSec(s.intervalSec, detector.state != WalkState.IDLE, s.walkUploadMin)
         val now = SystemClock.elapsedRealtime()
-        if (fast && !SaveThrottle.pass(lastPassedAt, now, Prefs.load(this).intervalSec)) return
+        if (!SaveThrottle.pass(lastPassedAt, now, interval)) return
         lastPassedAt = now
         worker.execute { ingest(location) }
     }

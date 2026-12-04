@@ -193,6 +193,24 @@ class WalkMiscTest {
     }
 
     @Test
+    fun `歩行中はサーバーへ送る間隔を広げる`() {
+        // 普段 60 秒、歩行中 5 分
+        assertEquals(60, SaveThrottle.intervalSec(60, inWalk = false, walkUploadMin = 5))
+        assertEquals(300, SaveThrottle.intervalSec(60, inWalk = true, walkUploadMin = 5))
+        // 「普段と同じ」
+        assertEquals(60, SaveThrottle.intervalSec(60, inWalk = true, walkUploadMin = 0))
+        // 普段の間隔のほうが長ければそちら
+        assertEquals(900, SaveThrottle.intervalSec(900, inWalk = true, walkUploadMin = 5))
+        // 5 秒ごとの測位を 10 分流しても、通るのは 5 分ごとの 3 回（最初・5 分・10 分）
+        var last: Long? = null
+        var passed = 0
+        for (t in 0..600_000L step 5_000L) {
+            if (SaveThrottle.pass(last, t, SaveThrottle.intervalSec(60, true, 5))) { passed++; last = t }
+        }
+        assertEquals(3, passed)
+    }
+
+    @Test
     fun `時間と速度の書式`() {
         assertEquals("45 s", WalkFormat.duration(45_000))
         assertEquals("19 min 05 s", WalkFormat.duration((19 * 60 + 5) * 1000L))

@@ -51,7 +51,7 @@ data class Stats(
  * sent: 0 = 未送信 / 1 = 送信済み / 2 = 送信中（クラッシュ時は起動時に 0 へ戻す）
  */
 class PointDb private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "geologger.db", null, 3) {
+    SQLiteOpenHelper(context.applicationContext, "geologger.db", null, 4) {
 
     companion object {
         @Volatile
@@ -99,11 +99,15 @@ class PointDb private constructor(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // 1 → 2: 歩行アクティビティーの表を追加（1.2）。points には手を付けない
         // 2 → 3: 手動フラグと、推移グラフ用のサンプル表を追加（1.3）
+        // 3 → 4: 歩行中の詳しい軌跡の表を追加（1.6）
         if (oldVersion < 2) {
             createWalks(db)
-        } else if (oldVersion < 3) {
-            db.execSQL("ALTER TABLE walks ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
-            createSamples(db)
+        } else {
+            if (oldVersion < 3) {
+                db.execSQL("ALTER TABLE walks ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
+                createSamples(db)
+            }
+            if (oldVersion < 4) createTrack(db)
         }
     }
 
@@ -128,6 +132,26 @@ class PointDb private constructor(context: Context) :
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_walks_start ON walks(start_t)")
         createSamples(db)
+        createTrack(db)
+    }
+
+    /**
+     * 歩行中の詳しい軌跡（約5秒ごとの測位）。アプリの地図に描くためだけのもので、サーバーへは送らない。
+     * サーバーへ送る点（points）は、歩行中は設定の間隔まで間引く。
+     */
+    private fun createTrack(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS walk_track (
+              walk_id INTEGER NOT NULL,
+              t       INTEGER NOT NULL,
+              lat     REAL    NOT NULL,
+              lon     REAL    NOT NULL,
+              acc     REAL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_walk_track ON walk_track(walk_id, t)")
     }
 
     /** 歩行中の途中経過（距離・歩数の累計）。速度・歩幅の推移グラフに使う */
@@ -281,6 +305,7 @@ class PointDb private constructor(context: Context) :
         db.beginTransaction()
         try {
             db.delete("walk_samples", "walk_id = ?", arrayOf(id.toString()))
+            db.delete("walk_track", "walk_id = ?", arrayOf(id.toString()))
             db.delete("walks", "id = ?", arrayOf(id.toString()))
             db.setTransactionSuccessful()
         } finally {
@@ -304,6 +329,31 @@ class PointDb private constructor(context: Context) :
             out
         }
 
+    fun walkTrackAdd(walkId: Long, t: Long, lat: Double, lon: Double, acc: Double?) {
+        writableDatabase.insert("walk_track", null, ContentValues().apply {
+            put("walk_id", walkId); put("t", t); put("lat", lat); put("lon", lon)
+            if (acc != null) put("acc", acc)
+        })
+    }
+
+    /** 歩行1回の詳しい軌跡（時刻順） */
+    fun walkTrack(walkId: Long): List<Point> =
+        readableDatabase.rawQuery(
+            "SELECT rowid, t, lat, lon, acc FROM walk_track WHERE walk_id = ? ORDER BY t",
+            arrayOf(walkId.toString())
+        ).use { c ->
+            val out = ArrayList<Point>(c.count)
+            while (c.moveToNext()) {
+                out += Point(c.getLong(0), c.getLong(1), c.getDouble(2), c.getDouble(3),
+                    if (c.isNull(4)) null else c.getDouble(4))
+            }
+            out
+        }
+
+    /** 期間内に保存した点（1.6 より前の歩行は詳しい軌跡が無いので、これで代わりに描く） */
+    fun pointsBetween(fromSec: Long, toSec: Long): List<Point> =
+        query("SELECT $COLS FROM points WHERE t >= $fromSec AND t <= $toSec ORDER BY t")
+
     fun walkGet(id: Long): Walk? =
         readableDatabase.rawQuery("SELECT $WALK_COLS FROM walks WHERE id = ?", arrayOf(id.toString()))
             .use { c -> if (c.moveToFirst()) readWalk(c) else null }
@@ -326,6 +376,7 @@ class PointDb private constructor(context: Context) :
         )
         db.execSQL("UPDATE walks SET done = 1 WHERE done = 0")
         db.execSQL("DELETE FROM walk_samples WHERE walk_id NOT IN (SELECT id FROM walks)")
+        db.execSQL("DELETE FROM walk_track WHERE walk_id NOT IN (SELECT id FROM walks)")
     }
 
     /** 途中経過（推移グラフ用）が残っている歩行の id */
@@ -354,6 +405,7 @@ class PointDb private constructor(context: Context) :
         try {
             for (id in ids) {
                 db.delete("walk_samples", "walk_id = ?", arrayOf(id.toString()))
+                db.delete("walk_track", "walk_id = ?", arrayOf(id.toString()))
                 db.delete("walks", "id = ?", arrayOf(id.toString()))
             }
             db.setTransactionSuccessful()
