@@ -27,7 +27,7 @@ Gradle はラッパーが用意します。
 ```bash
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
-./gradlew testDebugUnitTest     # 単体テスト 59 件
+./gradlew testDebugUnitTest     # 単体テスト 60 件
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/
 ./gradlew assembleRelease       # 署名設定があれば署名済みで出る
 ./gradlew lintRelease           # app/build/reports/lint-results-release.html
@@ -204,7 +204,17 @@ Activity Recognition API（Play 開発者サービス）は使いません。And
   色は dataviz の検証でどの組み合わせでも見分けられた3色（`SeriesColors`）で、選んだ歩行についていく
 - 詳細画面にピッチの推移グラフを追加
 
-DB は版 2 で `walks` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
+### 1.6 で足したもの
+
+- **歩行の道すじを地図に**: 詳細画面に国土地理院の地図（地理院タイル）と道すじ。歩行中の約5秒ごとの
+  測位を `walk_track` 表に残して描く（サーバーへは送らない）。地図は WebView で同梱の Leaflet 1.9.4
+  （`app/src/main/assets/map/`、BSD-2、`LICENSE-leaflet.txt`）。1.6 より前の歩行は、その時間に保存した点で代わりに描く
+- **歩行中の送信を間引く**: 歩行の途中（一時停止中も含む）は、サーバーへ送る点を設定の
+  「歩行中の送信」（`walkUploadMin`、既定 5 分、0 = 普段と同じ）ごとに1点まで（`SaveThrottle.intervalSec`）。
+  あわせて普段の測位でも間引くようにした。測位を登録し直した直後（歩行の一時停止・終了で普段の測位に
+  戻したとき）は OS が最短間隔を待たずに1回届けるため、1.5 まではここで余分な点が送られていた
+
+DB は版 2 で `walks` 表、版 4 で `walk_track` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
 （`points` には手を付けていません）。
 
 ## ファイル構成
@@ -226,7 +236,7 @@ app/src/main/java/com/usepocket/geologger/
   export/Formats.kt          CSV / GPX / GeoJSON の整形    ← 単体テスト対象
   export/Exporter.kt         書き出し・共有・ダウンロード保存
   ui/                        Compose の画面（Log / Walks / Map / Export / Settings）
-app/src/test/                単体テスト 59 件
+app/src/test/                単体テスト 60 件
 docs/                        配布ページ一式（そのままサーバーへ上げる）
 tools/make_icons.py          アイコン生成
 ```
