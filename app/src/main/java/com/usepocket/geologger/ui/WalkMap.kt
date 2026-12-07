@@ -1,34 +1,66 @@
 package com.usepocket.geologger.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.MotionEvent
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.usepocket.geologger.data.Point
 import com.usepocket.geologger.i18n.tr
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** 地図の状態（画面の下に出して、表示されないときの手がかりにする） */
+private sealed interface MapState {
+    data object Loading : MapState
+    data class Shown(val n: Int) : MapState
+    data class Failed(val why: String) : MapState
+}
+
+/** 同梱の Leaflet と地図ページを1枚の HTML にまとめる（道すじのデータも埋め込む） */
+private fun buildMapHtml(ctx: Context, payload: String): String {
+    fun asset(name: String) = ctx.assets.open("map/$name").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    return asset("walkmap.html")
+        .replace("<link rel=\"stylesheet\" href=\"leaflet.css\">", "<style>\n" + asset("leaflet.css") + "\n</style>")
+        .replace("<script src=\"leaflet.js\"></script>", "<script>\n" + asset("leaflet.js") + "\n</script>")
+        .replace("</body>", "<script>showTrack($payload);</script>\n</body>")
+}
+
 /**
- * 歩行1回の軌跡を国土地理院の地図に描く（1.6〜）。
- * WebView に同梱の Leaflet（assets/map/walkmap.html）を開き、読み込みが済んだら showTrack を呼ぶ。
- * 地図の画像だけネットから取る。圏外なら暗い背景に軌跡だけが出る。
+ * 歩行1回の軌跡を国土地理院の地図に描く（1.6〜、1.7 で作り直し）。
  *
- * 地図を指で動かせるよう、触れているあいだは外側のスクロールに指を渡さない。
+ * 1.6 では assets の HTML を file:// で開いてから showTrack を呼んでいたが、実機で地図が出なかった。
+ * 1.7 からは Leaflet・地図ページ・道すじを1枚の HTML にまとめ、https の仮の基準 URL で直接読み込む
+ * （ファイルの読み込み許可や、読み込み完了を待つタイミングに左右されない）。
+ *
+ * それでも 8 秒たって地図が出ないかエラーになったら、アプリ内蔵の描画（地図画像なし）で道すじを出し、
+ * 理由を下に書く。圏外のときは地図画像が出ず、暗い背景に道すじだけが出る（これは正常）。
  */
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
     val payload = remember(points) {
         JSONObject().apply {
             put("pts", JSONArray().apply {
@@ -39,51 +71,102 @@ fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
             put("empty", tr("No location was recorded for this walk.", "この歩行の位置は記録されていません。"))
         }.toString()
     }
+    var state by remember { mutableStateOf<MapState>(MapState.Loading) }
+    // 最初に読み込んだあとは、道すじだけ差し替える（歩行中は 10 秒ごとに増える）
+    var loadedPayload by remember { mutableStateOf<String?>(null) }
 
-    AndroidView(
-        modifier = modifier.fillMaxWidth().height(320.dp),
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = false
-                settings.allowFileAccess = true          // assets を開くため
-                settings.allowContentAccess = false
-                setBackgroundColor(android.graphics.Color.parseColor("#0E0F11"))
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String?) {
-                        (view.tag as? String)?.let { view.evaluateJavascript("showTrack($it)", null) }
-                        view.setTag(TAG_READY, true)
-                    }
+    LaunchedEffect(Unit) {
+        delay(8_000)
+        if (state == MapState.Loading) state = MapState.Failed(tr("timed out", "時間切れ"))
+    }
 
-                    // 帰属表示のリンクなどはブラウザで開き、この WebView では外のページを開かない
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        val u = request.url
-                        if (u.scheme == "http" || u.scheme == "https") {
-                            runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.toString()))) }
+    Column(modifier.fillMaxWidth()) {
+        val failed = state as? MapState.Failed
+        if (failed != null && points.isNotEmpty()) {
+            // 代わりにアプリ内蔵の描画で道すじを出す
+            TrailCanvas(points = points, selected = -1, onSelect = {})
+        } else {
+            Box(Modifier.fillMaxWidth().height(320.dp)) {
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().height(320.dp),
+                    factory = { c ->
+                        WebView(c).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            setBackgroundColor(android.graphics.Color.rgb(0x0E, 0x0F, 0x11))
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                                    val msg = m.message() ?: return false
+                                    when {
+                                        msg.startsWith("GLMAP-OK") ->
+                                            state = MapState.Shown(msg.removePrefix("GLMAP-OK").trim().toIntOrNull() ?: 0)
+                                        msg.startsWith("GLMAP-ERR") && state !is MapState.Shown ->
+                                            state = MapState.Failed(msg.removePrefix("GLMAP-ERR").trim().take(120))
+                                    }
+                                    return false
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
+                                    // 地図画像（タイル）が取れないのは圏外などでよくあるので、ページ本体の失敗だけを扱う
+                                    if (req.isForMainFrame) state = MapState.Failed(err.description?.toString() ?: "load error")
+                                }
+
+                                // 帰属表示のリンクなどはブラウザで開き、この WebView では外のページを開かない
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val u = request.url
+                                    if (u.scheme == "http" || u.scheme == "https") {
+                                        runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.toString()))) }
+                                    }
+                                    return true
+                                }
+                            }
+                            setOnTouchListener { v, e ->
+                                when (e.actionMasked) {
+                                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                                }
+                                false
+                            }
+                            val html = runCatching { buildMapHtml(c, payload) }
+                                .onFailure { state = MapState.Failed("asset: ${it.message}") }
+                                .getOrNull()
+                            if (html != null) {
+                                // 基準 URL を https にしておくと、地図画像（https）の読み込みで混在扱いにならない
+                                loadDataWithBaseURL("https://geologger.usepocket.local/", html, "text/html", "UTF-8", null)
+                                loadedPayload = payload
+                            }
                         }
-                        return true
+                    },
+                    update = { view ->
+                        if (loadedPayload != null && loadedPayload != payload && state is MapState.Shown) {
+                            loadedPayload = payload
+                            view.evaluateJavascript("showTrack($payload)", null)
+                        }
                     }
-                }
-                setOnTouchListener { v, e ->
-                    when (e.actionMasked) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                            v.parent?.requestDisallowInterceptTouchEvent(false)
-                    }
-                    false
-                }
-                tag = payload
-                loadUrl("file:///android_asset/map/walkmap.html")
-            }
-        },
-        update = { view ->
-            if (view.tag != payload) {
-                view.tag = payload
-                if (view.getTag(TAG_READY) == true) view.evaluateJavascript("showTrack($payload)", null)
+                )
             }
         }
-    )
+        Note(
+            when (val s = state) {
+                MapState.Loading -> tr("Loading the map…", "地図を読み込んでいます…")
+                is MapState.Shown -> tr(
+                    "${s.n} points. Yellow is the start and red the end. Map: GSI tiles (Geospatial Information " +
+                        "Authority of Japan); without a connection only the route is drawn.",
+                    "${s.n} 点。黄色がスタート、赤がゴールです。地図は国土地理院の地理院タイルで、圏外では道すじだけが出ます。"
+                )
+                is MapState.Failed -> tr(
+                    "The map could not be shown (${s.why}), so the route is drawn without a map. " +
+                        "Please tell the developer this message.",
+                    "地図を表示できなかったため（${s.why}）、地図なしで道すじを描いています。" +
+                        "このメッセージを開発者に伝えてください。"
+                )
+            },
+            color = if (state is MapState.Failed) Hue.warn else Hue.faint
+        )
+    }
 }
-
-private val TAG_READY = com.usepocket.geologger.R.id.walk_map_ready

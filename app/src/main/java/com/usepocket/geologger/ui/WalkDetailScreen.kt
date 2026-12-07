@@ -107,16 +107,12 @@ fun WalkDetailScreen(
         Card {
             Text(tr("Route", "道すじ"), color = Hue.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             WalkMap(track, Modifier.padding(top = 8.dp))
-            Note(
-                if (track.isNotEmpty() && !detailedTrack) tr(
+            if (track.isNotEmpty() && !detailedTrack) {
+                Note(tr(
                     "This walk is from before version 1.6, so only the points stored for the server are drawn.",
                     "1.6 より前の歩行なので、サーバー用に保存した点だけで描いています。"
-                ) else tr(
-                    "Yellow is the start and red the end. Map: GSI tiles (Geospatial Information Authority of Japan); " +
-                        "without a connection only the route is drawn.",
-                    "黄色がスタート、赤がゴールです。地図は国土地理院の地理院タイルで、圏外では道すじだけが出ます。"
-                )
-            )
+                ))
+            }
         }
 
         if (gps) {

@@ -214,6 +214,15 @@ Activity Recognition API（Play 開発者サービス）は使いません。And
   あわせて普段の測位でも間引くようにした。測位を登録し直した直後（歩行の一時停止・終了で普段の測位に
   戻したとき）は OS が最短間隔を待たずに1回届けるため、1.5 まではここで余分な点が送られていた
 
+### 1.7 で直したもの
+
+- **歩行の地図が実機で出なかった**のを作り直した。1.6 は assets の HTML を file:// で開き、
+  読み込み完了後に showTrack を呼んでいた。1.7 は `WalkMap.kt` の `buildMapHtml` で leaflet.css・leaflet.js・
+  道すじのデータを walkmap.html に埋め込んだ1枚の HTML を作り、`loadDataWithBaseURL`（https の仮の基準 URL）で開く
+- 地図の下に状態（読み込み中／N 点を表示／失敗の理由）を出す。ページは `GLMAP-OK n` / `GLMAP-ERR …` を
+  console に出し、`WebChromeClient.onConsoleMessage` で受ける
+- 8 秒たっても地図が出ないかエラーなら、地図タブと同じ `TrailCanvas`（地図画像なし）で道すじを描く
+
 DB は版 2 で `walks` 表、版 4 で `walk_track` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
 （`points` には手を付けていません）。
 

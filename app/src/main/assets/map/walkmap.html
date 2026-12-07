@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <!--
   歩行1回の軌跡を国土地理院の地図に描く（GeoLogger Android 1.6〜）。
-  アプリの WebView から file:///android_asset/map/walkmap.html として開き、
-  読み込み後に showTrack({...}) を呼ぶ。Leaflet は同梱（BSD-2、LICENSE-leaflet.txt）。
+  1.7 からは、アプリがこのファイルに leaflet.css / leaflet.js と道すじのデータを埋め込んだ
+  1枚の HTML を作り、loadDataWithBaseURL で開く（file:// の読み込みとタイミングの問題を避けるため）。
+  ブラウザで直接開いて showTrack({...}) を呼んでも確かめられる。Leaflet は同梱（BSD-2、LICENSE-leaflet.txt）。
   圏外では地図の画像が出ず、軌跡だけが暗い背景に出る。
 -->
 <link rel="stylesheet" href="leaflet.css">
@@ -21,6 +22,10 @@
 </style>
 </head>
 <body>
+<script>
+  // アプリへ状態を知らせる（WebChromeClient.onConsoleMessage で受ける）。Leaflet の読み込み失敗も拾うため先頭に置く
+  window.onerror = function (m, src, line) { console.error('GLMAP-ERR ' + m + ' @' + line); };
+</script>
 <div id="map"></div>
 <div id="note"></div>
 <script src="leaflet.js"></script>
@@ -37,6 +42,7 @@
   function showTrack(d) {
     layer.clearLayers();
     var pts = (d && d.pts) || [];
+    window.__lastPts = pts;
     var note = document.getElementById('note');
     if (!pts.length) {
       note.textContent = (d && d.empty) || '';
@@ -56,7 +62,13 @@
       .bindTooltip(d.endLabel || 'End').addTo(layer);
     if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [24, 24], maxZoom: 17 });
     else map.setView(pts[0], 16);
+    console.log('GLMAP-OK ' + pts.length);
   }
+  // WebView の大きさが後から決まったときに地図を合わせ直す
+  window.addEventListener('resize', function () {
+    map.invalidateSize();
+    if (window.__lastPts && window.__lastPts.length > 1) map.fitBounds(L.latLngBounds(window.__lastPts), { padding: [24, 24], maxZoom: 17 });
+  });
   window.showTrack = showTrack;
   window.__ready = true;
 </script>
