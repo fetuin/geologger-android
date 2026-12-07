@@ -13,6 +13,9 @@
 <link rel="stylesheet" href="leaflet.css">
 <style>
   html, body, #map { margin: 0; height: 100%; background: #0E0F11; }
+  /* WebView の高さが「中身に合わせる」扱いだと 100% が 0 になり、地図が見えなくなる（1.6〜1.7 の実機で起きた）。
+     最低でも欄の高さ（320dp ≒ 320px）を持たせる */
+  #map { min-height: 300px; }
   .leaflet-container { background: #0E0F11; font: 12px sans-serif; }
   .leaflet-control-attribution { background: rgba(14,15,17,.75) !important; color: #9AA4AE; }
   .leaflet-control-attribution a { color: #5BC8FF; }
@@ -63,6 +66,11 @@
     if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [24, 24], maxZoom: 17 });
     else map.setView(pts[0], 16);
     console.log('GLMAP-OK ' + pts.length);
+    // 少し待ってから、地図の実際の大きさをアプリに知らせる（0 なら見えていない）
+    setTimeout(function () {
+      var el = document.getElementById('map');
+      console.log('GLMAP-SIZE ' + el.clientWidth + 'x' + el.clientHeight + ' vp=' + window.innerWidth + 'x' + window.innerHeight);
+    }, 1500);
   }
   // WebView の大きさが後から決まったときに地図を合わせ直す
   window.addEventListener('resize', function () {

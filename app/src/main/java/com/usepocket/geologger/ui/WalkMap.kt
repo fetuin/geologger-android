@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.MotionEvent
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -34,7 +35,7 @@ import org.json.JSONObject
 /** 地図の状態（画面の下に出して、表示されないときの手がかりにする） */
 private sealed interface MapState {
     data object Loading : MapState
-    data class Shown(val n: Int) : MapState
+    data class Shown(val n: Int, val size: String = "") : MapState
     data class Failed(val why: String) : MapState
 }
 
@@ -91,6 +92,11 @@ fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxWidth().height(320.dp),
                     factory = { c ->
                         WebView(c).apply {
+                            // Compose の中では既定で「中身に合わせる」大きさになり、ページの高さ 100% が 0 になる。
+                            // 欄いっぱいにしておく（1.6〜1.7 で地図が真っ黒だった原因）
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
@@ -102,6 +108,14 @@ fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
                                     when {
                                         msg.startsWith("GLMAP-OK") ->
                                             state = MapState.Shown(msg.removePrefix("GLMAP-OK").trim().toIntOrNull() ?: 0)
+                                        msg.startsWith("GLMAP-SIZE") -> {
+                                            // 地図の大きさ。高さがほとんど無ければ見えていないので、内蔵の描画に切り替える
+                                            val size = msg.removePrefix("GLMAP-SIZE").trim()
+                                            val h = Regex("""^\d+x(\d+)""").find(size)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                                            val cur = state
+                                            state = if (h < 50) MapState.Failed("map size $size")
+                                            else if (cur is MapState.Shown) cur.copy(size = size) else cur
+                                        }
                                         msg.startsWith("GLMAP-ERR") && state !is MapState.Shown ->
                                             state = MapState.Failed(msg.removePrefix("GLMAP-ERR").trim().take(120))
                                     }
@@ -158,7 +172,7 @@ fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
                     "${s.n} points. Yellow is the start and red the end. Map: GSI tiles (Geospatial Information " +
                         "Authority of Japan); without a connection only the route is drawn.",
                     "${s.n} 点。黄色がスタート、赤がゴールです。地図は国土地理院の地理院タイルで、圏外では道すじだけが出ます。"
-                )
+                ) + if (s.size.isNotEmpty()) "  [${s.size}]" else ""
                 is MapState.Failed -> tr(
                     "The map could not be shown (${s.why}), so the route is drawn without a map. " +
                         "Please tell the developer this message.",

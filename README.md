@@ -223,6 +223,15 @@ Activity Recognition API（Play 開発者サービス）は使いません。And
   console に出し、`WebChromeClient.onConsoleMessage` で受ける
 - 8 秒たっても地図が出ないかエラーなら、地図タブと同じ `TrailCanvas`（地図画像なし）で道すじを描く
 
+### 1.7.1 で直したもの
+
+- **歩行の地図が真っ黒だった本当の原因**: Compose の AndroidView に入れた WebView は既定で「中身に合わせる」
+  大きさ（WRAP_CONTENT）になり、ページの `height: 100%` が 0 になって Leaflet の地図が高さ 0 で作られていた
+  （1.7 で「646 点」と出ていたのに真っ黒だった）。WebView の layoutParams を MATCH_PARENT にし、
+  `#map` に `min-height: 300px` を付けた
+- ページは表示から 1.5 秒後に地図の大きさを `GLMAP-SIZE 幅x高さ vp=…` で知らせ、状態の行に出す。
+  高さが 50px 未満なら内蔵の描画（TrailCanvas）に切り替える
+
 DB は版 2 で `walks` 表、版 4 で `walk_track` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
 （`points` には手を付けていません）。
 
