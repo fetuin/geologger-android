@@ -78,6 +78,9 @@ class LocationService : Service(), LocationListener {
         /** 歩行の状態や記録が変わったときのブロードキャスト */
         const val BROADCAST_WALK = "com.usepocket.geologger.WALK_CHANGED"
 
+        /** 1分ごとの歩数を DB に書き終えたときのブロードキャスト（1.8.1〜。歩数が 0 の分も毎分送る） */
+        const val BROADCAST_STEPS = "com.usepocket.geologger.STEPS_SAVED"
+
         /** 歩行中に途中経過を DB へ書く間隔（推移グラフのサンプルも兼ねる）。落ちてもここまでは残る */
         private const val WALK_SAVE_EVERY_MS = WalkRules.SAMPLE_EVERY_MS
         private const val WALK_TICK_MS = 10_000L
@@ -499,8 +502,9 @@ class LocationService : Service(), LocationListener {
                 monitorId?.let { db.monitorTouch(it, now) }
                 if (prune) db.stepPrune(now)
             }
+            // 書き終えてから知らせる（1.8 は書く前に知らせていて、画面が古い値を読んでいた）
+            sendBroadcast(Intent(BROADCAST_STEPS).setPackage(packageName))
         }
-        if (batch.isNotEmpty()) notifyWalkChanged()
     }
 
     // ------------------------------------------------------------ 音声案内

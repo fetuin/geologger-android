@@ -247,6 +247,13 @@ Activity Recognition API（Play 開発者サービス）は使いません。And
   音楽の上に割り込む用途（USAGE_ASSISTANCE_NAVIGATION_GUIDANCE）。Android 11 以降のためマニフェストに
   `TTS_SERVICE` の `<queries>` を足した
 
+### 1.8.1 で直したもの
+
+- 歩数のグラフがアプリを起動し直すまで更新されなかった。原因は3つ: サービスが歩数を DB に書く前に
+  知らせていた／歩数 0 の分は知らせていなかった（3時間の範囲が進まない）／裏から戻ったときに読み直していなかった。
+  サービスは書き終えてから毎分 `BROADCAST_STEPS` を送り、画面は歩数だけ読み直す（`loadStepBins`）。
+  歩行タブを開いているあいだは1分おきにも読み直し、`onStart` で画面全体を読み直す
+
 DB は版 2 で `walks` 表、版 5 で `step_minutes`・`step_monitor` 表、版 4 で `walk_track` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
 （`points` には手を付けていません）。
 

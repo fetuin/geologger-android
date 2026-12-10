@@ -89,10 +89,13 @@ private const val WALK_DAYS = 30
 class MainActivity : ComponentActivity() {
 
     private var onPointRecorded: (() -> Unit)? = null
+    /** 歩数だけ読み直す（画面全体を読み直すより軽い） */
+    private var onStepsSaved: (() -> Unit)? = null
 
     private val pointReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            onPointRecorded?.invoke()
+            if (intent?.action == LocationService.BROADCAST_STEPS) onStepsSaved?.invoke()
+            else onPointRecorded?.invoke()
         }
     }
 
@@ -203,9 +206,12 @@ class MainActivity : ComponentActivity() {
             pointReceiver,
             IntentFilter(LocationService.BROADCAST_POINT).apply {
                 addAction(LocationService.BROADCAST_WALK)
+                addAction(LocationService.BROADCAST_STEPS)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        // 裏から戻ったとき、離れていたあいだの変化を読み直す（1.8 までは読み直していなかった）
+        onPointRecorded?.invoke()
     }
 
     override fun onStop() {
@@ -239,6 +245,7 @@ class MainActivity : ComponentActivity() {
         var compareCands by remember { mutableStateOf(emptyList<Walk>()) }
         // 直近3時間の1分ごとの歩数（1.8〜）
         var stepBins by remember { mutableStateOf(emptyList<com.usepocket.geologger.walk.StepBin>()) }
+        var stepsTick by remember { mutableStateOf(0) }
         var comparing by remember { mutableStateOf(false) }
         // 詳細を開いている歩行
         var walkDetail by remember { mutableStateOf<Long?>(null) }
@@ -272,15 +279,7 @@ class MainActivity : ComponentActivity() {
             val cnt = ExportRange.entries.associateWith { Exporter.count(this@MainActivity, it) }
             val now = System.currentTimeMillis() / 1000
             val ws = db.walksSince(WalkDays.dayStart(now) - (WALK_DAYS - 1) * 86400L)
-            // 直近3時間の歩数。いま聞いている途中の計測区間は、書き出しの遅れ（最大1分）を今まで延ばして見せる
-            val from = now - 3 * 3600
-            val listening = LocationService.isRunning &&
-                LocationService.walkStatus !in setOf("off", "no-permission", "no-sensor")
-            val spans = db.monitorSpansSince(from).toMutableList()
-            if (listening && spans.isNotEmpty()) spans[spans.lastIndex] = spans.last().first to now
-            val bins = com.usepocket.geologger.walk.StepBins.build(
-                db.stepMinutesSince(from - 60), spans, from, now, 60
-            )
+            val bins = loadStepBins()
             val sampled = db.walkIdsWithSamples()
             val cands = ws.filter { it.done && it.fixes >= 3 && it.id in sampled }.take(20)
             val unfit = db.walksAutoDone().filter { WalkQuality.check(it, Prefs.load(this@MainActivity).walkCriteria) != null }.map { it.id }
@@ -319,6 +318,17 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(reload) { refresh() }
+        // 歩数のグラフだけ読み直す: サービスが1分ごとに書き終えたとき（stepsTick）と、
+        // 歩行タブを開いているあいだは1分おき（記録を止めていても、3時間の範囲が進むように）
+        LaunchedEffect(stepsTick, tab) {
+            if (tab == "walks") stepBins = withContext(Dispatchers.IO) { loadStepBins() }
+        }
+        LaunchedEffect(tab) {
+            while (tab == "walks") {
+                kotlinx.coroutines.delay(60_000)
+                stepsTick++
+            }
+        }
         LaunchedEffect(reload, mapRange) { refreshMap() }
         // 歩行の詳細（歩行中なら、届くたびに途中経過を読み直す）
         LaunchedEffect(reload, walkDetail) {
@@ -340,6 +350,7 @@ class MainActivity : ComponentActivity() {
         // サービスが点を記録したら表示を更新する
         LaunchedEffect(Unit) {
             onPointRecorded = { reload++ }
+            onStepsSaved = { stepsTick++ }
         }
 
         startAfterPermission = { reload++ }
@@ -719,6 +730,21 @@ class MainActivity : ComponentActivity() {
             return
         }
         beginTracking()
+    }
+
+    /**
+     * 直近3時間の1分ごとの歩数。いま聞いている途中の計測区間は、書き出しの遅れ（最大1分）を今まで延ばして見せる。
+     * IO スレッドで呼ぶ。
+     */
+    private fun loadStepBins(): List<com.usepocket.geologger.walk.StepBin> {
+        val db = PointDb.get(this)
+        val now = System.currentTimeMillis() / 1000
+        val from = now - 3 * 3600
+        val listening = LocationService.isRunning &&
+            LocationService.walkStatus !in setOf("off", "no-permission", "no-sensor")
+        val spans = db.monitorSpansSince(from).toMutableList()
+        if (listening && spans.isNotEmpty()) spans[spans.lastIndex] = spans.last().first to now
+        return com.usepocket.geologger.walk.StepBins.build(db.stepMinutesSince(from - 60), spans, from, now, 60)
     }
 
     /** 「身体活動」の権限を求める。Android 9 以下は権限なしで歩数センサーが読める */
