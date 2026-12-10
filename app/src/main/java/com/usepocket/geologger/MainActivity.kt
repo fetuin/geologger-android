@@ -237,6 +237,8 @@ class MainActivity : ComponentActivity() {
         var unfitIds by remember { mutableStateOf(emptyList<Long>()) }
         // 推移を比べられる歩行（新しい順）と、比べる画面を開いているか
         var compareCands by remember { mutableStateOf(emptyList<Walk>()) }
+        // 直近3時間の1分ごとの歩数（1.8〜）
+        var stepBins by remember { mutableStateOf(emptyList<com.usepocket.geologger.walk.StepBin>()) }
         var comparing by remember { mutableStateOf(false) }
         // 詳細を開いている歩行
         var walkDetail by remember { mutableStateOf<Long?>(null) }
@@ -270,6 +272,15 @@ class MainActivity : ComponentActivity() {
             val cnt = ExportRange.entries.associateWith { Exporter.count(this@MainActivity, it) }
             val now = System.currentTimeMillis() / 1000
             val ws = db.walksSince(WalkDays.dayStart(now) - (WALK_DAYS - 1) * 86400L)
+            // 直近3時間の歩数。いま聞いている途中の計測区間は、書き出しの遅れ（最大1分）を今まで延ばして見せる
+            val from = now - 3 * 3600
+            val listening = LocationService.isRunning &&
+                LocationService.walkStatus !in setOf("off", "no-permission", "no-sensor")
+            val spans = db.monitorSpansSince(from).toMutableList()
+            if (listening && spans.isNotEmpty()) spans[spans.lastIndex] = spans.last().first to now
+            val bins = com.usepocket.geologger.walk.StepBins.build(
+                db.stepMinutesSince(from - 60), spans, from, now, 60
+            )
             val sampled = db.walkIdsWithSamples()
             val cands = ws.filter { it.done && it.fixes >= 3 && it.id in sampled }.take(20)
             val unfit = db.walksAutoDone().filter { WalkQuality.check(it, Prefs.load(this@MainActivity).walkCriteria) != null }.map { it.id }
@@ -278,6 +289,7 @@ class MainActivity : ComponentActivity() {
                 walks = ws
                 unfitIds = unfit
                 compareCands = cands
+                stepBins = bins
                 walkStatus = if (LocationService.isRunning) LocationService.walkStatus else "off"
                 settings = Prefs.load(this@MainActivity)
                 tracking = Prefs.isTracking(this@MainActivity)
@@ -535,6 +547,7 @@ class MainActivity : ComponentActivity() {
                                 unfitCount = unfitIds.size,
                                 criteria = settings.walkCriteria,
                                 canCompare = compareCands.isNotEmpty(),
+                                stepBins = stepBins,
                                 onCompare = { comparing = true },
                                 onRemoveUnfit = {
                                     val ids = unfitIds

@@ -35,6 +35,13 @@
         android:name="android.hardware.sensor.stepcounter"
         android:required="false" />
 
+    <!-- 歩行の開始・終了の読み上げ（1.8〜）。Android 11 以降は読み上げエンジンを見つけるのにこの宣言が要る -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

@@ -27,7 +27,7 @@ Gradle はラッパーが用意します。
 ```bash
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
-./gradlew testDebugUnitTest     # 単体テスト 60 件
+./gradlew testDebugUnitTest     # 単体テスト 65 件
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/
 ./gradlew assembleRelease       # 署名設定があれば署名済みで出る
 ./gradlew lintRelease           # app/build/reports/lint-results-release.html
@@ -232,7 +232,22 @@ Activity Recognition API（Play 開発者サービス）は使いません。And
 - ページは表示から 1.5 秒後に地図の大きさを `GLMAP-SIZE 幅x高さ vp=…` で知らせ、状態の行に出す。
   高さが 50px 未満なら内蔵の描画（TrailCanvas）に切り替える
 
-DB は版 2 で `walks` 表、版 4 で `walk_track` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
+### 1.8 で足したもの
+
+- **1分ごとの歩数**: 歩数センサーの歩数（1歩ごと、最大10秒まとめて届く）を `StepAccumulator` で分ごとに足し、
+  1分おきに `step_minutes`（t = 分の先頭の秒）へ書き出す。センサーを聞いている区間を `step_monitor` に残し、
+  1分おきに終わりを延ばす（歩数 0 と「計測していない」を区別するため）。7日より古いものは消す。DB 版 5
+- 歩行タブに「歩数（直近3時間）」の棒グラフ（`ui/StepsChart.kt`）。1本 = 1分、横軸は5分おきに目盛り・
+  30分おきに時刻、計測していなかった分は灰色の帯。触れた分の歩数を出す
+- **地図をモノクロに**（地図画像だけ CSS の grayscale。道すじの色はそのまま）
+- **地図タブにも地図**: `TrackMap`（`WalkMap` を一般化）に、点ごとの小さな丸と、タップでいちばん近い点を選ぶ機能
+  （`GLMAP-PICK i` → 画面の選択、画面から `select(i)`）。地図が出せなければ従来の `TrailCanvas`
+- **音声案内**: 設定「歩行の開始・終了を音声で知らせる」（`walkVoice`、既定オフ）。TextToSpeech で
+  「歩行を開始しました」「歩行を終了しました。1.2キロメートル、15分でした。」（記録に残る歩行だけ距離と時間）。
+  音楽の上に割り込む用途（USAGE_ASSISTANCE_NAVIGATION_GUIDANCE）。Android 11 以降のためマニフェストに
+  `TTS_SERVICE` の `<queries>` を足した
+
+DB は版 2 で `walks` 表、版 5 で `step_minutes`・`step_monitor` 表、版 4 で `walk_track` 表、版 3 で `walks.manual` と `walk_samples` 表を足しました
 （`points` には手を付けていません）。
 
 ## ファイル構成
@@ -254,7 +269,7 @@ app/src/main/java/com/usepocket/geologger/
   export/Formats.kt          CSV / GPX / GeoJSON の整形    ← 単体テスト対象
   export/Exporter.kt         書き出し・共有・ダウンロード保存
   ui/                        Compose の画面（Log / Walks / Map / Export / Settings）
-app/src/test/                単体テスト 60 件
+app/src/test/                単体テスト 65 件
 docs/                        配布ページ一式（そのままサーバーへ上げる）
 tools/make_icons.py          アイコン生成
 ```

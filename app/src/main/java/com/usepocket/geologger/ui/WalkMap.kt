@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -58,20 +59,42 @@ private fun buildMapHtml(ctx: Context, payload: String): String {
  * それでも 8 秒たって地図が出ないかエラーになったら、アプリ内蔵の描画（地図画像なし）で道すじを出し、
  * 理由を下に書く。圏外のときは地図画像が出ず、暗い背景に道すじだけが出る（これは正常）。
  */
+@Composable
+fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) = TrackMap(points, modifier)
+
+/**
+ * 軌跡を国土地理院の地図（モノクロ）に描く。歩行の詳細（WalkMap）と地図タブ（1.8〜）で使う。
+ * @param points 古い順
+ * @param onSelect 渡すと、地図をタップしていちばん近い点を選べる（地図タブ）
+ * @param dots 記録した点ごとに小さな丸を描く（地図タブ）
+ */
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
-fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
+fun TrackMap(
+    points: List<Point>,
+    modifier: Modifier = Modifier,
+    selected: Int = -1,
+    onSelect: ((Int) -> Unit)? = null,
+    dots: Boolean = false,
+    endLabel: String = tr("End", "ゴール"),
+    emptyText: String = tr("No location was recorded for this walk.", "この歩行の位置は記録されていません。"),
+    heightDp: Int = 320,
+) {
     val ctx = LocalContext.current
-    val payload = remember(points) {
+    val pick by rememberUpdatedState(onSelect)
+    val payload = remember(points, dots, endLabel, emptyText, onSelect != null) {
         JSONObject().apply {
             put("pts", JSONArray().apply {
                 points.forEach { p -> put(JSONArray().put(p.lat).put(p.lon)) }
             })
             put("startLabel", tr("Start", "スタート"))
-            put("endLabel", tr("End", "ゴール"))
-            put("empty", tr("No location was recorded for this walk.", "この歩行の位置は記録されていません。"))
+            put("endLabel", endLabel)
+            put("empty", emptyText)
+            put("dots", dots)
+            put("pickable", onSelect != null)
         }.toString()
     }
+    var shownSelected by remember { mutableStateOf(-1) }
     var state by remember { mutableStateOf<MapState>(MapState.Loading) }
     // 最初に読み込んだあとは、道すじだけ差し替える（歩行中は 10 秒ごとに増える）
     var loadedPayload by remember { mutableStateOf<String?>(null) }
@@ -85,11 +108,11 @@ fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
         val failed = state as? MapState.Failed
         if (failed != null && points.isNotEmpty()) {
             // 代わりにアプリ内蔵の描画で道すじを出す
-            TrailCanvas(points = points, selected = -1, onSelect = {})
+            TrailCanvas(points = points, selected = selected, onSelect = { onSelect?.invoke(it) })
         } else {
-            Box(Modifier.fillMaxWidth().height(320.dp)) {
+            Box(Modifier.fillMaxWidth().height(heightDp.dp)) {
                 AndroidView(
-                    modifier = Modifier.fillMaxWidth().height(320.dp),
+                    modifier = Modifier.fillMaxWidth().height(heightDp.dp),
                     factory = { c ->
                         WebView(c).apply {
                             // Compose の中では既定で「中身に合わせる」大きさになり、ページの高さ 100% が 0 になる。
@@ -106,6 +129,11 @@ fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
                                 override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                                     val msg = m.message() ?: return false
                                     when {
+                                        msg.startsWith("GLMAP-PICK") -> {
+                                            val i = msg.removePrefix("GLMAP-PICK").trim().toIntOrNull() ?: -1
+                                            shownSelected = i
+                                            pick?.invoke(i)
+                                        }
                                         msg.startsWith("GLMAP-OK") ->
                                             state = MapState.Shown(msg.removePrefix("GLMAP-OK").trim().toIntOrNull() ?: 0)
                                         msg.startsWith("GLMAP-SIZE") -> {
@@ -160,6 +188,12 @@ fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
                         if (loadedPayload != null && loadedPayload != payload && state is MapState.Shown) {
                             loadedPayload = payload
                             view.evaluateJavascript("showTrack($payload)", null)
+                            shownSelected = -1
+                        }
+                        // 画面側で選んだ点（または解除）を地図にも反映する
+                        if (state is MapState.Shown && selected != shownSelected) {
+                            shownSelected = selected
+                            view.evaluateJavascript("select($selected)", null)
                         }
                     }
                 )
@@ -169,9 +203,12 @@ fun WalkMap(points: List<Point>, modifier: Modifier = Modifier) {
             when (val s = state) {
                 MapState.Loading -> tr("Loading the map…", "地図を読み込んでいます…")
                 is MapState.Shown -> tr(
-                    "${s.n} points. Yellow is the start and red the end. Map: GSI tiles (Geospatial Information " +
-                        "Authority of Japan); without a connection only the route is drawn.",
-                    "${s.n} 点。黄色がスタート、赤がゴールです。地図は国土地理院の地理院タイルで、圏外では道すじだけが出ます。"
+                    "${s.n} points. Yellow is the start and red the ${endLabel.lowercase()}" +
+                        (if (onSelect != null) "; tap the map to inspect a point" else "") +
+                        ". Map: GSI tiles (Geospatial Information Authority of Japan); without a connection only the route is drawn.",
+                    "${s.n} 点。黄色がスタート、赤が${endLabel}" +
+                        (if (onSelect != null) "で、地図をタップするとその点の情報が出ます" else "です") +
+                        "。地図は国土地理院の地理院タイルで、圏外では道すじだけが出ます。"
                 ) + if (s.size.isNotEmpty()) "  [${s.size}]" else ""
                 is MapState.Failed -> tr(
                     "The map could not be shown (${s.why}), so the route is drawn without a map. " +

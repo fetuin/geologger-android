@@ -16,6 +16,8 @@
   /* WebView の高さが「中身に合わせる」扱いだと 100% が 0 になり、地図が見えなくなる（1.6〜1.7 の実機で起きた）。
      最低でも欄の高さ（320dp ≒ 320px）を持たせる */
   #map { min-height: 300px; }
+  /* 地図はモノクロ（1.8〜）。道すじの色が地図の色と紛れないように、地図の画像だけ灰色にする */
+  .leaflet-tile-pane { filter: grayscale(100%) contrast(0.95) brightness(1.03); }
   .leaflet-container { background: #0E0F11; font: 12px sans-serif; }
   .leaflet-control-attribution { background: rgba(14,15,17,.75) !important; color: #9AA4AE; }
   .leaflet-control-attribution a { color: #5BC8FF; }
@@ -33,19 +35,24 @@
 <div id="note"></div>
 <script src="leaflet.js"></script>
 <script>
-  var map = L.map('map', { zoomControl: true, attributionControl: true, zoomSnap: 0.5 });
+  // 点が多い地図タブでも軽いよう、Canvas で描く
+  var map = L.map('map', { zoomControl: true, attributionControl: true, zoomSnap: 0.5, preferCanvas: true });
   L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
     maxZoom: 18, minZoom: 5,
     attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>'
   }).addTo(map);
   map.setView([35.68, 139.76], 12);
   var layer = L.layerGroup().addTo(map);
+  var pickLayer = L.layerGroup().addTo(map);
+  var cur = { pts: [], pickable: false };
 
   // d = { pts: [[lat, lon], ...], note: "..." }
   function showTrack(d) {
     layer.clearLayers();
+    pickLayer.clearLayers();
     var pts = (d && d.pts) || [];
     window.__lastPts = pts;
+    cur = { pts: pts, pickable: !!(d && d.pickable) };
     var note = document.getElementById('note');
     if (!pts.length) {
       note.textContent = (d && d.empty) || '';
@@ -58,6 +65,12 @@
       // 色は地理院地図に無い赤紫（緑は鉄道、青は水、黄・橙は道路と紛れる）
       L.polyline(pts, { color: '#0E0F11', weight: 7, opacity: 0.55 }).addTo(layer);
       L.polyline(pts, { color: '#E0198A', weight: 4, opacity: 1 }).addTo(layer);
+    }
+    // 地図タブ: 記録した点ごとに小さな丸（点の間が離れていても、どこで記録したかが分かるように）
+    if (d && d.dots) {
+      for (var i = 1; i < pts.length - 1; i++) {
+        L.circleMarker(pts[i], { radius: 2.5, color: '#E0198A', weight: 1, fillColor: '#FFFFFF', fillOpacity: 1, interactive: false }).addTo(layer);
+      }
     }
     L.circleMarker(pts[0], { radius: 7, color: '#0E0F11', weight: 2, fillColor: '#E5C100', fillOpacity: 1 })
       .bindTooltip(d.startLabel || 'Start').addTo(layer);
@@ -77,6 +90,27 @@
     map.invalidateSize();
     if (window.__lastPts && window.__lastPts.length > 1) map.fitBounds(L.latLngBounds(window.__lastPts), { padding: [24, 24], maxZoom: 17 });
   });
+  // 選んだ点を強調する（アプリから呼ぶ。-1 で解除）
+  function select(i) {
+    pickLayer.clearLayers();
+    if (i == null || i < 0 || i >= cur.pts.length) return;
+    L.circleMarker(cur.pts[i], { radius: 9, color: '#FFFFFF', weight: 3, fillColor: '#5BC8FF', fillOpacity: 1 }).addTo(pickLayer);
+  }
+  window.select = select;
+
+  // 地図タブ: タップした場所にいちばん近い点を選ぶ（指の太さを考えて 28px 以内）
+  map.on('click', function (e) {
+    if (!cur.pickable || !cur.pts.length) return;
+    var p = map.latLngToContainerPoint(e.latlng), best = -1, bd = 28 * 28;
+    for (var i = 0; i < cur.pts.length; i++) {
+      var q = map.latLngToContainerPoint(cur.pts[i]);
+      var dd = (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y);
+      if (dd < bd) { bd = dd; best = i; }
+    }
+    select(best);
+    console.log('GLMAP-PICK ' + best);
+  });
+
   window.showTrack = showTrack;
   window.__ready = true;
 </script>

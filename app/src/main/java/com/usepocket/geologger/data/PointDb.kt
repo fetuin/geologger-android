@@ -51,7 +51,7 @@ data class Stats(
  * sent: 0 = 未送信 / 1 = 送信済み / 2 = 送信中（クラッシュ時は起動時に 0 へ戻す）
  */
 class PointDb private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "geologger.db", null, 4) {
+    SQLiteOpenHelper(context.applicationContext, "geologger.db", null, 5) {
 
     companion object {
         @Volatile
@@ -109,6 +109,8 @@ class PointDb private constructor(context: Context) :
             }
             if (oldVersion < 4) createTrack(db)
         }
+        // 4 → 5: 1分ごとの歩数と、歩数センサーを聞いていた区間（1.8）
+        if (oldVersion < 5) createSteps(db)
     }
 
     /**
@@ -133,6 +135,20 @@ class PointDb private constructor(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_walks_start ON walks(start_t)")
         createSamples(db)
         createTrack(db)
+        createSteps(db)
+    }
+
+    /**
+     * 1分ごとの歩数（t = 分の先頭の秒）と、歩数センサーを聞いていた区間（1.8〜）。
+     * 歩行タブの「直近3時間の歩数」に使う。サーバーへは送らない。7日より古いものは消す。
+     */
+    private fun createSteps(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS step_minutes (t INTEGER PRIMARY KEY, steps INTEGER NOT NULL)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS step_monitor (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                "start_t INTEGER NOT NULL, end_t INTEGER NOT NULL)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_step_monitor ON step_monitor(end_t)")
     }
 
     /**
@@ -328,6 +344,61 @@ class PointDb private constructor(context: Context) :
             while (c.moveToNext()) out += com.usepocket.geologger.walk.WalkSample(c.getLong(0), c.getDouble(1), c.getInt(2))
             out
         }
+
+    // -------------------------------------------------- 1分ごとの歩数
+
+    /** 分ごとの歩数を足し込む（Android 8 の SQLite は UPSERT が無いので UPDATE してから INSERT） */
+    fun stepAdd(minutes: Map<Long, Int>) {
+        if (minutes.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for ((t, n) in minutes) {
+                val st = db.compileStatement("UPDATE step_minutes SET steps = steps + ? WHERE t = ?")
+                st.bindLong(1, n.toLong()); st.bindLong(2, t)
+                if (st.executeUpdateDelete() == 0) {
+                    db.insert("step_minutes", null, ContentValues().apply { put("t", t); put("steps", n) })
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun stepMinutesSince(sinceSec: Long): Map<Long, Int> =
+        readableDatabase.rawQuery(
+            "SELECT t, steps FROM step_minutes WHERE t >= ? ORDER BY t", arrayOf(sinceSec.toString())
+        ).use { c ->
+            val out = LinkedHashMap<Long, Int>()
+            while (c.moveToNext()) out[c.getLong(0)] = c.getInt(1)
+            out
+        }
+
+    /** 計測区間を始める。id を返す */
+    fun monitorStart(nowSec: Long): Long =
+        writableDatabase.insert("step_monitor", null, ContentValues().apply { put("start_t", nowSec); put("end_t", nowSec) })
+
+    /** 計測区間の終わりを延ばす（センサーを聞いている間、1分おき・歩数が届くたびに呼ぶ） */
+    fun monitorTouch(id: Long, nowSec: Long) {
+        writableDatabase.execSQL("UPDATE step_monitor SET end_t = MAX(end_t, ?) WHERE id = ?", arrayOf(nowSec, id))
+    }
+
+    fun monitorSpansSince(sinceSec: Long): List<Pair<Long, Long>> =
+        readableDatabase.rawQuery(
+            "SELECT start_t, end_t FROM step_monitor WHERE end_t >= ? ORDER BY start_t", arrayOf(sinceSec.toString())
+        ).use { c ->
+            val out = ArrayList<Pair<Long, Long>>()
+            while (c.moveToNext()) out += c.getLong(0) to c.getLong(1)
+            out
+        }
+
+    /** 7日より古い歩数と計測区間を消す */
+    fun stepPrune(nowSec: Long) {
+        val cut = nowSec - 7 * 86400
+        writableDatabase.execSQL("DELETE FROM step_minutes WHERE t < $cut")
+        writableDatabase.execSQL("DELETE FROM step_monitor WHERE end_t < $cut")
+    }
 
     fun walkTrackAdd(walkId: Long, t: Long, lat: Double, lon: Double, acc: Double?) {
         writableDatabase.insert("walk_track", null, ContentValues().apply {

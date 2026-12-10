@@ -20,6 +20,8 @@ data class Settings(
     val walkCriteria: com.usepocket.geologger.walk.WalkCriteria = com.usepocket.geologger.walk.WalkCriteria(),
     /** 歩行中にサーバーへ送る点の間隔（分）。0 なら普段と同じ間隔（1.6〜） */
     val walkUploadMin: Int = 5,
+    /** 歩行の開始・終了を音声で知らせる（1.8〜。人前で急にしゃべらないよう既定はオフ） */
+    val walkVoice: Boolean = false,
 ) {
     val canUpload: Boolean
         get() = serverUrl.isNotEmpty() && userId.isNotEmpty() && password.isNotEmpty()
@@ -60,6 +62,7 @@ object Prefs {
             walkDetect = p.getBoolean("walkDetect", true),
             lang = com.usepocket.geologger.i18n.I18n.normalize(p.getString("lang", "auto")),
             walkUploadMin = p.getInt("walkUploadMin", 5).coerceIn(0, 60),
+            walkVoice = p.getBoolean("walkVoice", false),
             walkCriteria = com.usepocket.geologger.walk.WalkCriteria.DEFAULT.let { d ->
                 com.usepocket.geologger.walk.WalkCriteria(
                     minDistanceM = p.getInt("wc.minDistanceM", d.minDistanceM),
@@ -99,6 +102,7 @@ object Prefs {
             putBoolean("walkDetect", clean.walkDetect)
             putString("lang", com.usepocket.geologger.i18n.I18n.normalize(clean.lang))
             putInt("walkUploadMin", clean.walkUploadMin.coerceIn(0, 60))
+            putBoolean("walkVoice", clean.walkVoice)
             clean.walkCriteria.let { c ->
                 putInt("wc.minDistanceM", c.minDistanceM.coerceAtLeast(0))
                 putInt("wc.minDurationMin", c.minDurationMin.coerceAtLeast(0))

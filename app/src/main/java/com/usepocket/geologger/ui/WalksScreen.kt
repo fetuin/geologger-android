@@ -83,6 +83,8 @@ fun WalksScreen(
     /** 推移を比べられる歩行があるか */
     canCompare: Boolean = false,
     onCompare: () -> Unit = {},
+    /** 直近3時間の1分ごとの歩数（1.8〜） */
+    stepBins: List<com.usepocket.geologger.walk.StepBin> = emptyList(),
 ) {
     val grouped = WalkDays.group(walks)
     var confirmUnfit by remember { mutableStateOf(false) }
@@ -91,6 +93,8 @@ fun WalksScreen(
         item {
             StatusCard(walkStatus, tracking, walkDetect, onAllow, onStartRecording, onWalkStart, onWalkStop)
         }
+
+        item { Card { StepsChart(stepBins) } }
 
         if (canCompare) {
             item {

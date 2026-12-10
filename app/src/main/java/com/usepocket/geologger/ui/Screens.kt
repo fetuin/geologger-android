@@ -231,7 +231,16 @@ fun MapScreen(
         }
 
         Card {
-            TrailCanvas(points = points, selected = selected, onSelect = onSelect)
+            // 1.8 から国土地理院のモノクロ地図の上に描く。地図が出せないときは TrackMap が TrailCanvas に切り替える
+            TrackMap(
+                points = points,
+                selected = selected,
+                onSelect = onSelect,
+                dots = true,
+                endLabel = tr("Latest", "最新"),
+                emptyText = tr("No points in this range yet.", "この期間の点はまだありません。"),
+                heightDp = 360,
+            )
         }
 
         Card {
@@ -250,7 +259,7 @@ fun MapScreen(
                         "  ·  " + (if (p.sent == 1) tr("uploaded", "送信済み") else tr("queued", "未送信"))
                 )
             } else {
-                Body(tr("Tap the trail to inspect a point.", "軌跡をタップすると、その点の情報が出ます。"))
+                Body(tr("Tap near a point on the map to inspect it.", "地図の点の近くをタップすると、その点の情報が出ます。"))
             }
         }
 
@@ -273,11 +282,12 @@ fun MapScreen(
             )
             Note(
                 tr(
-                    "The trail is drawn from the stored coordinates alone — no map tiles are " +
-                        "downloaded, so this works offline. Distance “along the trail” is the sum of the " +
-                        "straight lines between fixes, so it reads shorter than the real walked distance.",
-                    "軌跡は保存した座標だけで描いています（地図は読み込まないので圏外でも見られます）。" +
-                        "「軌跡に沿って」は点と点を直線で結んだ合計なので、実際に歩いた距離より短めに出ます。"
+                    "The trail is drawn over a monochrome GSI map (Geospatial Information Authority of Japan). " +
+                        "Without a connection the map images are missing and only the trail is drawn. " +
+                        "Distance “along the trail” is the sum of the straight lines between stored points, " +
+                        "so it reads shorter than the real walked distance.",
+                    "軌跡は国土地理院のモノクロ地図の上に描いています。圏外では地図の画像が出ず、軌跡だけになります。" +
+                        "「軌跡に沿って」は保存した点と点を直線で結んだ合計なので、実際に歩いた距離より短めに出ます。"
                 )
             )
         }
@@ -554,6 +564,17 @@ fun SettingsScreen(
                 ),
                 s.walkDetect
             ) { onChange(s.copy(walkDetect = it), true, false) }
+
+            SwitchRow(
+                tr("Announce walks by voice", "歩行の開始・終了を音声で知らせる"),
+                tr(
+                    "Says “Walk started” when a walk begins and “Walk ended”, with the distance and time, " +
+                        "when it ends. Uses the phone's text-to-speech in the display language.",
+                    "歩行が始まると「歩行を開始しました」、終わると距離と時間をつけて「歩行を終了しました」と" +
+                        "読み上げます。端末の読み上げ機能を、表示言語で使います。"
+                ),
+                s.walkVoice
+            ) { onChange(s.copy(walkVoice = it), false, false) }
         }
 
         WalkCriteriaCard(s.walkCriteria) { onChange(s.copy(walkCriteria = it), false, false) }

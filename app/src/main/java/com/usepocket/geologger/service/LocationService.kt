@@ -19,6 +19,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.tts.TextToSpeech
+import android.media.AudioAttributes
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -34,6 +36,7 @@ import com.usepocket.geologger.net.Uploader
 import com.usepocket.geologger.walk.Fix
 import com.usepocket.geologger.walk.SaveThrottle
 import com.usepocket.geologger.walk.StepSource
+import com.usepocket.geologger.walk.StepAccumulator
 import com.usepocket.geologger.walk.WalkDetector
 import com.usepocket.geologger.walk.WalkDistance
 import com.usepocket.geologger.walk.WalkEvent
@@ -167,6 +170,23 @@ class LocationService : Service(), LocationListener {
     // DB 上の行 id はワーカースレッドだけが触る
     private var walkRowId: Long? = null
 
+    // ---- 1分ごとの歩数（1.8〜）。monitorId はワーカースレッドだけが触る
+    private val stepAcc = StepAccumulator()
+    private var monitoring = false
+    private var monitorId: Long? = null
+    private var lastPruneAt = 0L
+    private val stepTicker = object : Runnable {
+        override fun run() {
+            flushSteps()
+            if (monitoring) main.postDelayed(this, 60_000L)
+        }
+    }
+
+    // ---- 音声案内（1.8〜）
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private val ttsQueue = ArrayList<String>()
+
     private val walkTicker = object : Runnable {
         override fun run() {
             handleWalk(detector.tick(System.currentTimeMillis()))
@@ -240,6 +260,8 @@ class LocationService : Service(), LocationListener {
         stopSteps()
         stopListening()
         worker.shutdown()
+        tts?.shutdown()
+        tts = null
         super.onDestroy()
     }
 
@@ -415,7 +437,10 @@ class LocationService : Service(), LocationListener {
             notifyWalkChanged()
             return
         }
-        val src = steps ?: StepSource(this) { t, n -> handleWalk(detector.onSteps(t, n)) }
+        val src = steps ?: StepSource(this) { t, n ->
+            stepAcc.add(t, n)
+            handleWalk(detector.onSteps(t, n))
+        }
         steps = src
         sensorStatus = when (src.start()) {
             StepSource.Status.LISTENING -> null
@@ -423,6 +448,7 @@ class LocationService : Service(), LocationListener {
             StepSource.Status.NO_SENSOR -> "no-sensor"
             StepSource.Status.OFF -> "off"
         }
+        if (sensorStatus == null) startMonitoring()
         walkStatus = statusName()
         notifyWalkChanged()
     }
@@ -434,9 +460,99 @@ class LocationService : Service(), LocationListener {
     private fun stopSteps() {
         steps?.stop()
         steps = null
+        stopMonitoring()
         sensorStatus = "off"
         detector.finish()?.let { handleWalk(listOf(it)) }
         walkStatus = "off"
+    }
+
+    // ------------------------------------------------------------ 1分ごとの歩数
+
+    /** センサーを聞き始めたら、計測区間を始めて1分おきに書き出す */
+    private fun startMonitoring() {
+        if (monitoring) return
+        monitoring = true
+        val now = System.currentTimeMillis() / 1000
+        worker.execute { runCatching { monitorId = PointDb.get(this).monitorStart(now) } }
+        main.removeCallbacks(stepTicker)
+        main.postDelayed(stepTicker, 60_000L)
+    }
+
+    private fun stopMonitoring() {
+        if (!monitoring) return
+        flushSteps()
+        monitoring = false
+        main.removeCallbacks(stepTicker)
+        worker.execute { monitorId = null }
+    }
+
+    /** たまった歩数を DB に足し込み、計測区間の終わりを今まで延ばす */
+    private fun flushSteps() {
+        val batch = stepAcc.drain()
+        val now = System.currentTimeMillis() / 1000
+        val prune = now - lastPruneAt > 3600
+        if (prune) lastPruneAt = now
+        worker.execute {
+            runCatching {
+                val db = PointDb.get(this)
+                db.stepAdd(batch)
+                monitorId?.let { db.monitorTouch(it, now) }
+                if (prune) db.stepPrune(now)
+            }
+        }
+        if (batch.isNotEmpty()) notifyWalkChanged()
+    }
+
+    // ------------------------------------------------------------ 音声案内
+
+    /** 歩行の開始・終了を読み上げる（設定でオンのときだけ）。停止処理中は読まない */
+    private fun say(text: String) {
+        if (stopping || !Prefs.load(this).walkVoice) return
+        val t = tts
+        if (t != null && ttsReady) {
+            speakNow(t, text)
+            return
+        }
+        ttsQueue += text
+        if (t == null) {
+            tts = TextToSpeech(applicationContext) { status ->
+                main.post {
+                    val engine = tts ?: return@post
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true
+                        ttsQueue.forEach { speakNow(engine, it) }
+                    } else {
+                        Log.w(TAG, "音声の準備に失敗 status=$status")
+                    }
+                    ttsQueue.clear()
+                }
+            }
+        }
+    }
+
+    private fun speakNow(t: TextToSpeech, text: String) {
+        t.language = I18n.locale
+        // 音楽を聞いていても、案内として一時的に音量を下げて割り込む
+        t.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
+        t.speak(text, TextToSpeech.QUEUE_ADD, null, "walk-${System.currentTimeMillis()}")
+    }
+
+    /** 終わったときの読み上げ「歩行を終了しました。1.2キロメートル、15分でした。」 */
+    private fun endSpeech(meters: Double, durationMs: Long, kept: Boolean): String {
+        val base = tr("Walk ended.", "歩行を終了しました。")
+        if (!kept) return base
+        val min = (durationMs / 60_000.0).let { if (it < 1) 1 else Math.round(it).toInt() }
+        val dist = if (I18n.ja) {
+            if (meters < 1000) "${meters.toInt()}メートル" else String.format(java.util.Locale.US, "%.1fキロメートル", meters / 1000)
+        } else {
+            if (meters < 1000) "${meters.toInt()} meters" else String.format(java.util.Locale.US, "%.1f kilometers", meters / 1000)
+        }
+        return base + " " + tr("$dist in $min minutes.", "${dist}、${min}分でした。")
     }
 
     private fun statusName(): String = when {
@@ -469,6 +585,7 @@ class LocationService : Service(), LocationListener {
                         }
                     }
                     lastWalkSaveAt = SystemClock.elapsedRealtime()
+                    say(tr("Walk started.", "歩行を開始しました。"))
                     setFast(true)
                     main.removeCallbacks(walkTicker)
                     main.postDelayed(walkTicker, WALK_TICK_MS)
@@ -511,6 +628,7 @@ class LocationService : Service(), LocationListener {
                         }
                     }
                     Log.i(TAG, "歩行終了 keep=$keep manual=$manual steps=$st dist=${dist.toInt()}m")
+                    say(endSpeech(WalkFormat.distance(dist, fixes, st).first, e.durationMs, keep))
                     walkDist.reset()
                     setFast(false)
                     main.removeCallbacks(walkTicker)
