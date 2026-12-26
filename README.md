@@ -4,7 +4,7 @@
 書き出せる位置情報ロガー。Kotlin + Jetpack Compose の素の Android アプリで、
 Google Play 開発者サービスは使っていません。
 
-**[→ 配布ページ（使い方とダウンロード）](https://fetuin.moo.jp/geologger-apk/)**
+**[→ 配布ページ（使い方とダウンロード）](https://usepocket.com/app/geologger-android/)**
 
 Pebble ウォッチフェイス「GPS Trail」の送信部分を Android 単体で使えるように
 作り直したものです（ウォッチフェイスの時計表示はありません）。
@@ -299,12 +299,13 @@ Settings → Stored data から「30日より古い送信済みの点」をま�
 
 ## 配布
 
-配布ページと APK は **https://fetuin.moo.jp/geologger-apk/** に置いています。
+一般公開の配布ページと APK は **https://usepocket.com/app/geologger-android/** に置いています
+（1.8.1 まで使っていた https://fetuin.moo.jp/geologger-apk/ は旧置き場）。
 `docs/` の中身がそのまま設置用の一式です。
 
 ```
 docs/
-  index.html              配布ページ（使い方・アクセスカウンター付き）
+  index.html              配布ページ（説明・入れかた・データと権限・更新履歴・アクセスカウンター付き）
   GeoLogger-release.apk   配布する APK
   og.jpg                  OG 画像（1200x630 / JPEG）
   icon-512.png            アイコン
@@ -314,8 +315,11 @@ docs/
 
 1. `./gradlew assembleRelease` でビルド
 2. 出てきた APK を `docs/GeoLogger-release.apk` に同じ名前で上書き
-3. 版を変えたなら `docs/index.html` のバージョン表記とサイズを直す
-4. コミットして、`docs/` の中身をサーバーの `geologger-apk/` へ上げる
+3. `docs/index.html` を直す
+   - バージョン表記（「バージョン X ・ 約 1.5 MB ・ Android 8.0 以上」）
+   - 「技術的なこと」にある APK の SHA-256（`sha256sum docs/GeoLogger-release.apk`）と版
+   - 「更新履歴」の表に1行足す
+4. コミットして、`docs/` の中身をサーバーの `app/geologger-android/` へ上げる
 
 ページ内のリンクはすべて相対なので、フォルダごと別の場所へ移しても動きます。
 ただし OG 画像の URL は絶対パスで書く必要があるため、設置先を変えるときは
