@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GeoLogger — 歩いた場所と歩行を記録する Android アプリ | usePocket</title>
 <meta name="description" content="歩いた場所を Android 端末に記録して地図で見返し、歩行の距離・速度・歩幅も残せる位置情報ロガー。サーバーへの送信、CSV / GPX / GeoJSON の書き出しにも対応。広告・解析なし。usePocket 製。">
-<link rel="canonical" href="https://usepocket.com/app/geologger-android/">
+<link rel="canonical" href="https://fetuin.moo.jp/geologger-apk/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="usePocket">
 <meta property="og:locale" content="ja_JP">
-<meta property="og:url" content="https://usepocket.com/app/geologger-android/">
+<meta property="og:url" content="https://fetuin.moo.jp/geologger-apk/">
 <meta property="og:title" content="GeoLogger — 位置情報ロガー（Android）">
 <meta property="og:description" content="歩いた場所を端末に記録して地図で見返し、歩行の距離・速度・歩幅も残せる Android アプリ。サーバー送信と CSV / GPX / GeoJSON 書き出しに対応。広告なし。">
 <!-- OG 画像は絶対URLでないと拾われない。透過を持たない JPEG のほうが各サービスで扱いが安定する -->
-<meta property="og:image" content="https://usepocket.com/app/geologger-android/og.jpg">
-<meta property="og:image:secure_url" content="https://usepocket.com/app/geologger-android/og.jpg">
+<meta property="og:image" content="https://fetuin.moo.jp/geologger-apk/og.jpg">
+<meta property="og:image:secure_url" content="https://fetuin.moo.jp/geologger-apk/og.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -22,7 +22,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="GeoLogger — 位置情報ロガー（Android）">
 <meta name="twitter:description" content="歩いた場所を端末に記録して地図で見返し、歩行の距離・速度・歩幅も残せる Android アプリ。">
-<meta name="twitter:image" content="https://usepocket.com/app/geologger-android/og.jpg">
+<meta name="twitter:image" content="https://fetuin.moo.jp/geologger-apk/og.jpg">
 <link rel="icon" href="icon-512.png">
 <link rel="apple-touch-icon" href="icon-512.png">
 <style>
@@ -167,6 +167,15 @@
   .hist { font-size: 14px; }
   .hist th { color: var(--dim); width: 4.5em; }
 
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 34px 0 8px; align-items: start; }
+  .shots figure { margin: 0; }
+  .shots img {
+    display: block; width: 100%; height: auto;
+    border-radius: 14px; border: 1px solid var(--edge); background: #000;
+  }
+  .shots figcaption { color: var(--dim); font-size: 13px; line-height: 1.6; margin-top: 10px; }
+  .shots figcaption b { color: var(--text); font-weight: 600; display: block; font-size: 14px; }
+  @media (max-width: 520px) { .shots { grid-template-columns: 1fr; gap: 22px; } .shots figure { max-width: 360px; margin: 0 auto; } }
   .hash { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--dim); word-break: break-all; }
 
   footer {
@@ -224,6 +233,19 @@
     <li><a href="#own-server">自分のサーバーで受ける</a></li>
   </ul>
 </nav>
+
+<section class="shots" aria-label="アプリの画面">
+  <figure>
+    <img src="screen-walks.jpg" width="640" height="1031" loading="lazy"
+         alt="歩行タブの画面。上に「歩行を開始」ボタン、その下に直近3時間の歩数を1分ごとに表した棒グラフ（合計13,659歩）、下に今日の歩行の一覧（3回・30.1 km・3時間56分・35,646歩。1回目は27.9 km、3時間25分、平均8.2 km/h）">
+    <figcaption><b>歩行タブ</b>直近 3 時間の歩数を 1 分ごとの棒グラフで。その下に、今日歩いた回数と、1 回ごとの距離・時間・平均速度・歩数が並びます。</figcaption>
+  </figure>
+  <figure>
+    <img src="screen-map.jpg" width="640" height="806" loading="lazy"
+         alt="地図タブの画面。今日・7日間・すべての切り替えボタンと、国土地理院のモノクロ地図に赤紫の線で描いた1日の軌跡。黄色の丸がスタート、赤の丸が最新の位置">
+    <figcaption><b>地図タブ</b>記録した軌跡を国土地理院のモノクロ地図に重ねて表示。黄色がスタート、赤が最新の位置です。</figcaption>
+  </figure>
+</section>
 
 <h2 id="features">できること</h2>
 <div class="grid">
